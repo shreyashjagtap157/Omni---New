@@ -1,42 +1,23 @@
-// Omni Self-Hosting Lexer Module
-// Implements tokenization of Omni language source in Omni itself.
-// Reads real source bytes from the host driver via input_len / input_byte.
-
-struct Token {
-    kind: i64,
-    start: i64,
-    len: i64,
-    val: i64
-}
-
-// Token kind constants:
-// 0: EndOfFile
-// 1: Ident
-// 2: IntLiteral
-// 3: KwFn ("fn")
-// 4: KwLet ("let")
-// 5: KwMut ("mut")
-// 6: KwStruct ("struct")
-// 7: KwReturn ("return")
-// 8: KwIf ("if")
-// 9: KwElse ("else")
-// 10: KwWhile ("while")
-// 11: Plus '+'
-// 12: Minus '-'
-// 13: Star '*'
-// 14: Slash '/'
-// 15: Eq '='
-// 16: EqEq "=="
-// 17: Semi ';'
-// 18: Colon ':'
-// 19: Arrow "->"
-// 20: LParen '('
-// 21: RParen ')'
-// 22: LBrace '{'
-// 23: RBrace '}'
-// 24: LBracket '['
-// 25: RBracket ']'
-// 26: Comma ','
+// Omni Self-Hosting Lexer — Stage 1
+// Emits a real token stream (kind, start, length per token) over source bytes
+// read from the host driver via input_len / input_byte. Interpreted
+// identically by the reference machine and the native backend, so the full
+// stream can be compared differentially.
+//
+// Emitted as one print_int per line: kind, start, length, ... then a final
+// EOF sentinel (kind 0, start = src_len, length 0).
+//
+// Token kinds:
+//   0: EOF        1: Ident        2: IntLiteral
+//   3: fn         4: let          5: mut          6: struct      7: return
+//   8: if         9: else         10: while
+//   11: +         12: -           13: *           14: /          15: =
+//   16: ==        17: ;           18: :           19: ->
+//   20: (         21: )           22: {           23: }          24: [
+//   25: ]         26: ,           27: !           28: !=
+//   29: <         30: <=          31: <<          32: >
+//   33: >=        34: >>          35: &           36: &&
+//   37: |         38: ||
 
 fn is_space(b: i64) -> bool {
     return b == 32 || b == 9 || b == 10 || b == 13;
@@ -50,164 +31,226 @@ fn is_alpha(b: i64) -> bool {
     return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
 }
 
-fn main() -> i64 {
-    // Reads real source bytes from the host driver via input_len / input_byte.
-    let src_len = input_len();
-
-    let mut cursor = 0;
-    let mut token_count = 0;
-    let mut hash_accumulator = 0;
-
-    while cursor < src_len {
-        let b = input_byte(cursor);
-        if is_space(b) {
-            cursor += 1;
-        } else {
-            if is_alpha(b) {
-                let start = cursor;
-                while cursor < src_len && (is_alpha(input_byte(cursor)) || is_digit(input_byte(cursor))) {
-                    cursor += 1;
-                }
-                let span_len = cursor - start;
-                let mut kind = 1;
-
-                // Keyword checks
-                if span_len == 2 && input_byte(start) == 102 && input_byte(start + 1) == 110 {
-                    kind = 3; // "fn"
-                } else {
-                    if span_len == 3 && input_byte(start) == 108 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 {
-                        kind = 4; // "let"
-                    } else {
-                        if span_len == 3 && input_byte(start) == 109 && input_byte(start + 1) == 117 && input_byte(start + 2) == 116 {
-                            kind = 5; // "mut"
-                        } else {
-                            if span_len == 6 && input_byte(start) == 115 && input_byte(start + 1) == 116 && input_byte(start + 2) == 114 && input_byte(start + 3) == 117 && input_byte(start + 4) == 99 && input_byte(start + 5) == 116 {
-                                kind = 6; // "struct"
-                            } else {
-                                if span_len == 6 && input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 && input_byte(start + 3) == 117 && input_byte(start + 4) == 114 && input_byte(start + 5) == 110 {
-                                    kind = 7; // "return"
-                                } else {
-                                    if span_len == 2 && input_byte(start) == 105 && input_byte(start + 1) == 102 {
-                                        kind = 8; // "if"
-                                    } else {
-                                        if span_len == 4 && input_byte(start) == 101 && input_byte(start + 1) == 108 && input_byte(start + 2) == 115 && input_byte(start + 3) == 101 {
-                                            kind = 9; // "else"
-                                        } else {
-                                            if span_len == 5 && input_byte(start) == 119 && input_byte(start + 1) == 104 && input_byte(start + 2) == 105 && input_byte(start + 3) == 108 && input_byte(start + 4) == 101 {
-                                                kind = 10; // "while"
-                                            } else {
-                                                kind = 1; // generic ident
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                token_count += 1;
-                hash_accumulator = (hash_accumulator * 17 + kind) % 100000;
-            } else {
-                if is_digit(b) {
-                    while cursor < src_len && is_digit(input_byte(cursor)) {
-                        cursor += 1;
-                    }
-                    token_count += 1;
-                    hash_accumulator = (hash_accumulator * 17 + 2) % 100000;
-                } else {
-                    let mut kind = 0;
-                    if b == 43 {
-                        kind = 11; // '+'
-                        cursor += 1;
-                    } else {
-                        if b == 45 {
-                            if cursor + 1 < src_len && input_byte(cursor + 1) == 62 {
-                                kind = 19; // "->"
-                                cursor += 2;
-                            } else {
-                                kind = 12; // '-'
-                                cursor += 1;
-                            }
-                        } else {
-                            if b == 42 {
-                                kind = 13; // '*'
-                                cursor += 1;
-                            } else {
-                                if b == 47 {
-                                    kind = 14; // '/'
-                                    cursor += 1;
-                                } else {
-                                    if b == 61 {
-                                        if cursor + 1 < src_len && input_byte(cursor + 1) == 61 {
-                                            kind = 16; // "=="
-                                            cursor += 2;
-                                        } else {
-                                            kind = 15; // '='
-                                            cursor += 1;
-                                        }
-                                    } else {
-                                        if b == 59 {
-                                            kind = 17; // ';'
-                                            cursor += 1;
-                                        } else {
-                                            if b == 58 {
-                                                kind = 18; // ':'
-                                                cursor += 1;
-                                            } else {
-                                                if b == 40 {
-                                                    kind = 20; // '('
-                                                    cursor += 1;
-                                                } else {
-                                                    if b == 41 {
-                                                        kind = 21; // ')'
-                                                        cursor += 1;
-                                                    } else {
-                                                        if b == 123 {
-                                                            kind = 22; // '{'
-                                                            cursor += 1;
-                                                        } else {
-                                                            if b == 125 {
-                                                                kind = 23; // '}'
-                                                                cursor += 1;
-                                                            } else {
-                                                                if b == 91 {
-                                                                    kind = 24; // '['
-                                                                    cursor += 1;
-                                                                } else {
-                                                                    if b == 93 {
-                                                                        kind = 25; // ']'
-                                                                        cursor += 1;
-                                                                    } else {
-                                                                        if b == 44 {
-                                                                            kind = 26; // ','
-                                                                            cursor += 1;
-                                                                        } else {
-                                                                            cursor += 1;
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if kind > 0 {
-                        token_count += 1;
-                        hash_accumulator = (hash_accumulator * 17 + kind) % 100000;
-                    }
-                }
-            }
+/// Classify an identifier run as a keyword or a generic identifier.
+fn keyword_kind(start: i64, span_len: i64) -> i64 {
+    if span_len == 2 {
+        if input_byte(start) == 102 && input_byte(start + 1) == 110 {
+            return 3; // "fn"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 102 {
+            return 8; // "if"
         }
     }
+    if span_len == 3 {
+        if input_byte(start) == 108 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 {
+            return 4; // "let"
+        }
+        if input_byte(start) == 109 && input_byte(start + 1) == 117 && input_byte(start + 2) == 116 {
+            return 5; // "mut"
+        }
+    }
+    if span_len == 4 {
+        if input_byte(start) == 101 && input_byte(start + 1) == 108 && input_byte(start + 2) == 115 && input_byte(start + 3) == 101 {
+            return 9; // "else"
+        }
+    }
+    if span_len == 5 {
+        if input_byte(start) == 119 && input_byte(start + 1) == 104 && input_byte(start + 2) == 105 && input_byte(start + 3) == 108 && input_byte(start + 4) == 101 {
+            return 10; // "while"
+        }
+    }
+    if span_len == 6 {
+        if input_byte(start) == 115 && input_byte(start + 1) == 116 && input_byte(start + 2) == 114 && input_byte(start + 3) == 117 && input_byte(start + 4) == 99 && input_byte(start + 5) == 116 {
+            return 6; // "struct"
+        }
+        if input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 && input_byte(start + 3) == 117 && input_byte(start + 4) == 114 && input_byte(start + 5) == 110 {
+            return 7; // "return"
+        }
+    }
+    return 1; // generic ident
+}
 
-    // Return combination of token_count and accumulated token hash
-    let result = token_count * 10000 + (hash_accumulator % 10000);
-    print_int(result);
-    return result;
+fn main() -> i64 {
+    let mut cursor = 0;
+    let mut start = 0;
+
+    while cursor < input_len() {
+        let b = input_byte(cursor);
+
+        // Whitespace / trivia.
+        if is_space(b) {
+            cursor += 1;
+            continue;
+        }
+
+        start = cursor;
+
+        // Identifier or keyword.
+        if is_alpha(b) {
+            while cursor < input_len() && (is_alpha(input_byte(cursor)) || is_digit(input_byte(cursor))) {
+                cursor += 1;
+            }
+            print_int(keyword_kind(start, cursor - start));
+            print_int(start);
+            print_int(cursor - start);
+            continue;
+        }
+
+        // Integer literal.
+        if is_digit(b) {
+            while cursor < input_len() && is_digit(input_byte(cursor)) {
+                cursor += 1;
+            }
+            print_int(2);
+            print_int(start);
+            print_int(cursor - start);
+            continue;
+        }
+
+        // '-' or '->'
+        if b == 45 {
+            if input_byte(cursor + 1) == 62 {
+                print_int(19);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(12);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // '=' or '=='
+        if b == 61 {
+            if input_byte(cursor + 1) == 61 {
+                print_int(16);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(15);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // '!' or '!='
+        if b == 33 {
+            if input_byte(cursor + 1) == 61 {
+                print_int(28);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(27);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // '<', '<=', '<<'
+        if b == 60 {
+            if input_byte(cursor + 1) == 61 {
+                print_int(30);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else if input_byte(cursor + 1) == 60 {
+                print_int(31);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(29);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // '>', '>=', '>>'
+        if b == 62 {
+            if input_byte(cursor + 1) == 61 {
+                print_int(33);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else if input_byte(cursor + 1) == 62 {
+                print_int(34);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(32);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // '&' or '&&'
+        if b == 38 {
+            if input_byte(cursor + 1) == 38 {
+                print_int(36);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(35);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // '|' or '||'
+        if b == 124 {
+            if input_byte(cursor + 1) == 124 {
+                print_int(38);
+                print_int(start);
+                print_int(2);
+                cursor += 2;
+            } else {
+                print_int(37);
+                print_int(start);
+                print_int(1);
+                cursor += 1;
+            }
+            continue;
+        }
+
+        // Single-character punctuation (each ends the iteration).
+        if b == 43 { print_int(11); print_int(start); print_int(1); cursor += 1; continue; } // '+'
+        if b == 42 { print_int(13); print_int(start); print_int(1); cursor += 1; continue; } // '*'
+        if b == 47 { print_int(14); print_int(start); print_int(1); cursor += 1; continue; } // '/'
+        if b == 59 { print_int(17); print_int(start); print_int(1); cursor += 1; continue; } // ';'
+        if b == 58 { print_int(18); print_int(start); print_int(1); cursor += 1; continue; } // ':'
+        if b == 40 { print_int(20); print_int(start); print_int(1); cursor += 1; continue; } // '('
+        if b == 41 { print_int(21); print_int(start); print_int(1); cursor += 1; continue; } // ')'
+        if b == 123 { print_int(22); print_int(start); print_int(1); cursor += 1; continue; } // '{'
+        if b == 125 { print_int(23); print_int(start); print_int(1); cursor += 1; continue; } // '}'
+        if b == 91 { print_int(24); print_int(start); print_int(1); cursor += 1; continue; } // '['
+        if b == 93 { print_int(25); print_int(start); print_int(1); cursor += 1; continue; } // ']'
+        if b == 44 { print_int(26); print_int(start); print_int(1); cursor += 1; continue; } // ','
+
+        // Unrecognized byte: skip deterministically.
+        cursor += 1;
+    }
+
+    // End-of-stream sentinel.
+    print_int(0);
+    print_int(input_len());
+    print_int(0);
+
+    return 0;
 }

@@ -451,9 +451,81 @@ fn extract_printed_int(stdout: &str) -> i64 {
         .expect("stdout must contain a printed integer")
 }
 
+/// Extract every i64 printed on stdout, in order. Used to compare full token
+/// streams emitted by the self-hosted lexer across the interpreter and native
+/// backends.
+fn extract_all_ints(stdout: &str) -> Vec<i64> {
+    stdout.split_whitespace().filter_map(|token| token.parse::<i64>().ok()).collect()
+}
+
+/// Run the self-hosted lexer under both the reference machine and the native
+/// backend and assert that the full token stream (kind, start, length triples
+/// plus the EOF sentinel) is identical. The reference machine appends an
+/// "Exit code: N" line, whose integer is the trailing element, so it is
+/// dropped before comparison; the native binary writes only print_int output
+/// to stdout.
+fn assert_self_host_lexer_streams_agree() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+
+    // Interpreter (reference) stream.
+    let interp_output = Command::new(DRIVER)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter lexer must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let mut interp_ints = extract_all_ints(&String::from_utf8_lossy(&interp_output.stdout));
+    assert!(
+        !interp_ints.is_empty(),
+        "interpreter lexer must print a token stream: {}",
+        String::from_utf8_lossy(&interp_output.stdout)
+    );
+    interp_ints.pop(); // drop the trailing "Exit code: N" integer
+
+    // Native stream.
+    let temp = TempTestDir::new("lexer-stream");
+    let object = temp.path().join("lexer.o");
+    let executable = temp.path().join("lexer");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native lexer compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native lexer link failed");
+    let native_run = Command::new(&executable).output().expect("linked native lexer must run");
+    let native_ints = extract_all_ints(&String::from_utf8_lossy(&native_run.stdout));
+
+    assert_eq!(
+        interp_ints, native_ints,
+        "interpreter and native lexer token streams disagree:\ninterpreter: {:?}\nnative: {:?}",
+        interp_ints, native_ints
+    );
+}
+
 #[test]
-fn test_native_lexer_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("lexer", 12850853);
+fn test_self_host_lexer_emits_identical_token_streams() {
+    assert_self_host_lexer_streams_agree();
 }
 
 #[test]
