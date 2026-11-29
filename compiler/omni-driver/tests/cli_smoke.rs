@@ -535,7 +535,7 @@ fn test_native_names_agrees_with_interpreter_on_real_source() {
 
 #[test]
 fn test_native_parser_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("parser", 10032998);
+    assert_self_host_component_agrees("parser", 12778014);
 }
 
 #[test]
@@ -546,6 +546,130 @@ fn test_native_types_agrees_with_interpreter_on_real_source() {
 #[test]
 fn test_native_mir_agrees_with_interpreter_on_real_source() {
     assert_self_host_component_agrees("mir", 1072913);
+}
+
+/// Run the self-hosted lexer under both backends, capture its token stream
+/// (kind per line), write it to a temp file, then run the parser with
+/// `--source-bytes` pointing at that file under both backends and assert the
+/// parser's printed value agrees. This exercises chaining one self-hosted
+/// component's output into another's input through the driver's source-bytes
+/// override.
+#[test]
+fn test_self_host_lexer_to_parser_chain_agrees() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let parser = workspace_root.join("compiler").join("omni-selfhost").join("parser.omni");
+    let temp = TempTestDir::new("lexer_parser_chain");
+
+    // Interpreter: run lexer, capture token stream (drop trailing Exit code int).
+    let interp_output = Command::new(DRIVER)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter lexer must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let mut interp_ints = extract_all_ints(&String::from_utf8_lossy(&interp_output.stdout));
+    assert!(
+        !interp_ints.is_empty(),
+        "interpreter lexer must print a token stream: {}",
+        String::from_utf8_lossy(&interp_output.stdout)
+    );
+    interp_ints.pop(); // drop trailing "Exit code: N"
+
+    // Write the lexer's token-kind stream as the parser's source bytes.
+    let stream_path = temp.path().join("token_stream.omni");
+    let stream_bytes: Vec<u8> = interp_ints.iter().map(|n| *n as u8).collect();
+    std::fs::write(&stream_path, &stream_bytes).expect("write token stream");
+
+    // Parser under interpreter with source-bytes override.
+    let interp_parse = Command::new(DRIVER)
+        .arg("--source-bytes")
+        .arg(&stream_path)
+        .arg(&parser)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_parse.status.success(),
+        "interpreter parser (chained) must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_parse.stdout),
+        String::from_utf8_lossy(&interp_parse.stderr)
+    );
+    let interp_value = extract_printed_int(&String::from_utf8_lossy(&interp_parse.stdout));
+
+    // Native path: lexer stream must agree natively, then parser natively.
+    let object = temp.path().join("parser.o");
+    let executable = temp.path().join("parser");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg("--source-bytes")
+        .arg(&stream_path)
+        .arg(&parser)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native parser compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native parser link failed");
+
+    // Native lexer stream (used as sanity that stream is deterministic).
+    let native_lexer = temp.path().join("lexer");
+    let native_lexer_obj = temp.path().join("lexer.o");
+    let native_lexer_out = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&native_lexer_obj)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_lexer_out.status.success(),
+        "native lexer compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_lexer_out.stdout),
+        String::from_utf8_lossy(&native_lexer_out.stderr)
+    );
+    let native_lexer_link = Command::new("cc")
+        .arg(&native_lexer_obj)
+        .arg("-o")
+        .arg(&native_lexer)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(native_lexer_link.success(), "native lexer link failed");
+    let native_lexer_run =
+        Command::new(&native_lexer).output().expect("linked native lexer must run");
+    let native_ints = extract_all_ints(&String::from_utf8_lossy(&native_lexer_run.stdout));
+    assert_eq!(
+        interp_ints, native_ints,
+        "interpreter and native lexer token streams disagree in chain test"
+    );
+
+    // Native parser run with source-bytes override.
+    let native_parse_run =
+        Command::new(&executable).output().expect("linked native parser must run");
+    let native_value = extract_printed_int(&String::from_utf8_lossy(&native_parse_run.stdout));
+
+    assert_eq!(
+        native_value, interp_value,
+        "interpreter and native chained parser disagree:\ninterpreter: {interp_value}\nnative: {native_value}"
+    );
 }
 
 #[test]

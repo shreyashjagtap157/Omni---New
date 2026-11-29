@@ -15,6 +15,11 @@ pub struct Args {
     pub output_file: Option<PathBuf>,
     pub opt_level: u8,
     pub emit_native: bool,
+    /// Optional path to a file whose bytes are used as the `input_len` /
+    /// `input_byte` source bytes instead of the input file's own contents.
+    /// This enables chaining self-hosted components (e.g. lexer token stream
+    /// -> parser input) by overriding the source bytes seen by builtins.
+    pub source_bytes_file: Option<PathBuf>,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -22,6 +27,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut output_file = None;
     let mut opt_level = 0;
     let mut selected_mode: Option<bool> = None;
+    let mut source_bytes_file: Option<PathBuf> = None;
 
     let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
@@ -37,6 +43,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
                 println!("  -O, --opt-level <NUM> Set optimization level (0-3)");
                 println!("      --run              Execute with the reference machine (default)");
                 println!("      --native           Emit a native object file");
+                println!("      --source-bytes <FILE>  Use file bytes as input builtins' source instead of input file's own bytes");
                 println!("  -h, --help            Show this help message");
                 std::process::exit(0);
             }
@@ -62,6 +69,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
                 }
                 selected_mode = Some(requested_native);
             }
+            "--source-bytes" => {
+                if let Some(val) = iter.next() {
+                    source_bytes_file = Some(PathBuf::from(val));
+                } else {
+                    return Err("Missing value for --source-bytes".into());
+                }
+            }
             _ if !arg.starts_with('-') => {
                 input_file = Some(PathBuf::from(arg));
             }
@@ -71,7 +85,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         }
     }
 
-    Ok(Args { input_file, output_file, opt_level, emit_native: selected_mode.unwrap_or(false) })
+    Ok(Args {
+        input_file,
+        output_file,
+        opt_level,
+        emit_native: selected_mode.unwrap_or(false),
+        source_bytes_file,
+    })
 }
 
 /// Register the host-provided input builtins in the type checker so that
@@ -356,11 +376,12 @@ fn lower_to_verified_mir_with_profile(
 pub fn compile_source_to_interpreter_value(
     source_code: &str,
     manifest: &omni_registry::Manifest,
+    source_bytes: Option<&[u8]>,
 ) -> Result<i64, String> {
     let mir = lower_to_verified_mir(source_code, manifest)?;
 
     let mut interpreter = omni_machine::Interpreter::new_with_program(mir);
-    interpreter.set_source_bytes(source_code.as_bytes().to_vec());
+    interpreter.set_source_bytes(source_bytes.unwrap_or(source_code.as_bytes()).to_vec());
     let value = interpreter
         .execute_function("main", vec![])
         .map_err(|e| format!("Machine execution error: {:?}", e))?;
@@ -398,13 +419,18 @@ fn compile_source_to_interpreter_value_with_profile(
 pub fn compile_source_to_object(
     source_code: &str,
     manifest: &omni_registry::Manifest,
+    source_bytes: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
     let (program, hir) = lower_to_hir(source_code, manifest)?;
     let mut lowering = omni_mir::lower::LoweringContext::new();
     let mir = lowering.lower_hir_program(hir).map_err(|e| format!("MIR lowering error: {}", e))?;
     omni_verify::MirVerifier::verify_program(&mir)
         .map_err(|e| format!("MIR verification error: {:?}", e))?;
-    omni_codegen::compile_verified_mir_program(&program, &mir, source_code.as_bytes())
+    omni_codegen::compile_verified_mir_program(
+        &program,
+        &mir,
+        source_bytes.unwrap_or(source_code.as_bytes()),
+    )
 }
 
 fn semantic_type_aliases_from_cst(
@@ -2298,8 +2324,14 @@ fn run_compiler(args: Vec<String>) {
                 });
                 let manifest = loaded.manifest();
 
+                let source_bytes = parsed
+                    .source_bytes_file
+                    .clone()
+                    .map(|path| fs::read(path).expect("read --source-bytes file"));
+
                 if parsed.emit_native {
-                    match compile_source_to_object(&source_code, manifest) {
+                    match compile_source_to_object(&source_code, manifest, source_bytes.as_deref())
+                    {
                         Ok(bytes) => {
                             let out_path = parsed
                                 .output_file
@@ -2326,7 +2358,11 @@ fn run_compiler(args: Vec<String>) {
                         }
                     }
                 } else {
-                    match compile_source_to_interpreter_value(&source_code, manifest) {
+                    match compile_source_to_interpreter_value(
+                        &source_code,
+                        manifest,
+                        source_bytes.as_deref(),
+                    ) {
                         Ok(result) => {
                             println!("Exit code: {}", result);
                         }
@@ -2395,14 +2431,14 @@ mod tests {
         ];
 
         for (source, expected_val) in corpus {
-            let expected = compile_source_to_interpreter_value(source, manifest())
+            let expected = compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("reference machine must execute the differential corpus");
             assert_eq!(
                 expected, *expected_val,
                 "reference machine returned unexpected value for {source}"
             );
 
-            let object = compile_source_to_object(source, manifest())
+            let object = compile_source_to_object(source, manifest(), None)
                 .expect("native backend must compile the differential corpus");
             let dir = std::env::temp_dir();
             static SEQ: AtomicU64 = AtomicU64::new(600);
@@ -2440,7 +2476,7 @@ mod tests {
     #[test]
     fn source_pipeline_compiles_explicit_turbofish_generic_call() {
         let source = "fn id<T>(x: T) -> T { x } fn main() -> i64 { return id::<i64>(41); }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("explicit generic call must compile");
         assert!(!object.is_empty());
     }
@@ -2448,7 +2484,7 @@ mod tests {
     #[test]
     fn source_pipeline_compiles_generic_specialization() {
         let source = "fn id<T>(x: T) -> T { x } fn main() -> i64 { return id(41); }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("generic specialization must compile");
         assert!(!object.is_empty());
     }
@@ -2456,7 +2492,7 @@ mod tests {
     #[test]
     fn source_pipeline_compiles_assignment_and_bitwise_integer_ops() {
         let source = "fn main() -> i64 { let mut x = 6; x += 3; x <<= 1; x ^= 2; return x; }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("assignment operators must compile");
         assert!(!object.is_empty());
     }
@@ -2464,7 +2500,7 @@ mod tests {
     #[test]
     fn source_pipeline_compiles_short_circuit_boolean_expression() {
         let source = "fn main() -> bool { return false && (1 == 2) || true; }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("short-circuit expression must compile");
         assert!(!object.is_empty());
     }
@@ -2473,7 +2509,7 @@ mod tests {
     fn source_pipeline_compiles_if_expression_values() {
         let source = "fn choose(a: bool) -> i64 { if a { 1 } else { 2 } } fn main() -> i64 { return choose(true); }";
         let object =
-            compile_source_to_object(source, manifest()).expect("if expression must compile");
+            compile_source_to_object(source, manifest(), None).expect("if expression must compile");
         assert!(!object.is_empty());
     }
 
@@ -2481,7 +2517,7 @@ mod tests {
     fn source_pipeline_executes_numeric_range_match_in_reference_machine() {
         let source = "fn main() -> i64 { let x = 5; return match x { 0..10 => 7, _ => 0, }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("numeric range match must execute"),
             7
         );
@@ -2491,7 +2527,7 @@ mod tests {
     fn source_pipeline_executes_match_guard_in_reference_machine() {
         let source = "fn main() -> i64 { let x = 5; return match x { y if true => y, _ => 0, }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("guarded match must execute"),
             5
         );
@@ -2501,14 +2537,14 @@ mod tests {
     fn source_pipeline_compiles_integer_match() {
         let source = "fn choose(x: i64) -> i64 { match x { 0 => 10, _ => 20 } } fn main() -> i64 { return choose(0); }";
         let object =
-            compile_source_to_object(source, manifest()).expect("integer match must compile");
+            compile_source_to_object(source, manifest(), None).expect("integer match must compile");
         assert!(!object.is_empty());
     }
 
     #[test]
     fn source_pipeline_compiles_loop_value_and_while_control() {
         let source = "fn choose() -> i64 { loop { break 7; } } fn main() -> i64 { let x = choose(); let mut y = 3; while y > 0 { y -= 1; continue; } return x; }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("loop and while control must compile");
         assert!(!object.is_empty());
     }
@@ -2519,7 +2555,8 @@ mod tests {
         // fabricated constant instead of executing the program.
         let source = "fn main() -> i64 { let value = 41; return value; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest()).expect("machine execution"),
+            compile_source_to_interpreter_value(source, manifest(), None)
+                .expect("machine execution"),
             41
         );
     }
@@ -2541,7 +2578,7 @@ mod tests {
 
         for (source, expected) in cases {
             assert_eq!(
-                compile_source_to_interpreter_value(source, manifest())
+                compile_source_to_interpreter_value(source, manifest(), None)
                     .unwrap_or_else(|e| { panic!("machine execution failed for {source}: {e}") }),
                 *expected,
                 "wrong result for {source}"
@@ -2564,7 +2601,7 @@ mod tests {
     #[test]
     fn machine_tier_rejects_source_without_main() {
         let source = "fn helper(x: i64) -> i64 { return x; }";
-        let error = compile_source_to_interpreter_value(source, manifest())
+        let error = compile_source_to_interpreter_value(source, manifest(), None)
             .expect_err("a program without main must be rejected");
         assert!(error.contains("main"), "unexpected error: {error}");
     }
@@ -2610,8 +2647,8 @@ mod tests {
     #[test]
     fn source_pipeline_executes_explicit_generic_call() {
         let source = "fn id<T>(x: T) -> T { return x; } fn main() -> i64 { let value = id<i64>(41); return value; }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("generic call native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("generic call native compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(500);
         let stem = format!(
@@ -2643,7 +2680,8 @@ mod tests {
     #[test]
     fn source_pipeline_executes_integer_call_semantics() {
         let source = "fn inc(x: i64) -> i64 { return x + 1; } fn main() -> i64 { let value = inc(41); return value; }";
-        let object = compile_source_to_object(source, manifest()).expect("native compilation");
+        let object =
+            compile_source_to_object(source, manifest(), None).expect("native compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let stem = format!(
@@ -2676,7 +2714,7 @@ mod tests {
     fn source_pipeline_executes_shared_reference_in_reference_machine() {
         let source =
             "fn read(x: &i64) -> i64 { return *x; } fn main() -> i64 { let x = 7; return read(&x); }";
-        let value = compile_source_to_interpreter_value(source, manifest())
+        let value = compile_source_to_interpreter_value(source, manifest(), None)
             .expect("reference-machine execution of shared reference");
         assert_eq!(value, 7);
     }
@@ -2684,7 +2722,7 @@ mod tests {
     #[test]
     fn source_pipeline_accepts_reference_types_until_native_boundary() {
         let source = "fn read(x: &i64) -> i64 { return *x; } fn main() -> i64 { let x = 7; return read(&x); }";
-        let err = compile_source_to_object(source, manifest())
+        let err = compile_source_to_object(source, manifest(), None)
             .expect_err("native backend must reject reference storage explicitly");
         assert!(
             err.contains("shared borrow") || err.contains("reference"),
@@ -2699,8 +2737,8 @@ mod tests {
         // one before the following `return`.
         let source =
             "fn main() -> i64 { let x = 7 as f64; let y = x as i64; if y == 7 { return 42; }; return 0; }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("numeric cast native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("numeric cast native compilation");
         assert!(!object.is_empty());
     }
 
@@ -2708,7 +2746,7 @@ mod tests {
     fn source_pipeline_executes_float_arithmetic_and_comparison() {
         let source = "fn add(a: f64, b: f64) -> f64 { return a + b; } fn main() -> i64 { let x = add(1.5, 2.5); if x >= 4.0 { return 42; }; return 0; }";
         let object =
-            compile_source_to_object(source, manifest()).expect("float native compilation");
+            compile_source_to_object(source, manifest(), None).expect("float native compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(600);
         let stem = format!(
@@ -2741,7 +2779,7 @@ mod tests {
     fn source_pipeline_executes_boolean_comparison_and_not() {
         let source = "fn main() -> bool { return !(1 == 2); }";
         let object =
-            compile_source_to_object(source, manifest()).expect("native boolean compilation");
+            compile_source_to_object(source, manifest(), None).expect("native boolean compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(100);
         let stem = format!(
@@ -2773,16 +2811,16 @@ mod tests {
     #[test]
     fn source_pipeline_executes_value_loop_break() {
         let source = "fn main() -> i64 { return loop { break 42; }; }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("loop break native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("loop break native compilation");
         assert!(!object.is_empty());
     }
 
     #[test]
     fn source_pipeline_executes_while_loop() {
         let source = "fn main() -> i64 { let mut n = 0; while n < 3 { n += 1; } return n; }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("while loop native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("while loop native compilation");
         assert!(!object.is_empty());
     }
 
@@ -2790,7 +2828,7 @@ mod tests {
     fn source_pipeline_executes_integer_range_for_loop() {
         let source =
             "fn main() -> i64 { let mut sum = 0; for i in 0..5 { sum += i; } return sum; }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("integer-range for-loop native compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(300);
@@ -2823,7 +2861,7 @@ mod tests {
     #[test]
     fn source_pipeline_executes_scalar_match_binding() {
         let source = "fn main() -> i64 { let x = 42; return match x { y => y, }; }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("scalar binding match native compilation");
         assert!(!object.is_empty());
     }
@@ -2910,8 +2948,8 @@ mod tests {
     #[test]
     fn source_pipeline_executes_literal_match() {
         let source = "fn main() -> i64 { let x = 2; return match x { 1 => 7, 2 => 42, _ => 0, }; }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("literal match native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("literal match native compilation");
         assert!(!object.is_empty());
     }
 
@@ -2919,7 +2957,7 @@ mod tests {
     fn source_pipeline_executes_inclusive_integer_range_for_loop() {
         let source =
             "fn main() -> i64 { let mut sum = 0; for i in 0..=4 { sum += i; } return sum; }";
-        let object = compile_source_to_object(source, manifest())
+        let object = compile_source_to_object(source, manifest(), None)
             .expect("inclusive range for-loop native compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(400);
@@ -2955,16 +2993,16 @@ mod tests {
         // supplied by a helper rather than by a `main` parameter, matching every
         // other end-to-end fixture in this module.
         let source = "fn pick(x: i64) -> i64 { let value = if x > 0 { 42 } else { 7 }; return value; } fn main() -> i64 { return pick(1); }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("if-expression native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("if-expression native compilation");
         assert!(!object.is_empty());
     }
 
     #[test]
     fn source_pipeline_preserves_unit_call_without_fabricating_result() {
         let source = "fn touch() { return; } fn main() -> i64 { touch(); return 7; }";
-        let object =
-            compile_source_to_object(source, manifest()).expect("unit call native compilation");
+        let object = compile_source_to_object(source, manifest(), None)
+            .expect("unit call native compilation");
         let dir = std::env::temp_dir();
         static SEQ: AtomicU64 = AtomicU64::new(200);
         let stem = format!(
@@ -2996,7 +3034,7 @@ mod tests {
     #[test]
     fn invalid_unary_source_fails_during_semantic_checking() {
         let source = "fn main() -> i64 { return !1; }";
-        let error = compile_source_to_object(source, manifest())
+        let error = compile_source_to_object(source, manifest(), None)
             .expect_err("integer logical-not must fail");
         assert!(error.contains("Type error"), "unexpected error: {error}");
     }
@@ -3012,7 +3050,8 @@ mod tests {
             compile_source_to_interpreter_value(
                 "struct P { x: i64 } impl P { fn get() -> i64 { return self.x; } } \
                  fn main() -> i64 { let p = P { x: 42 }; return p.get(); }",
-                manifest()
+                manifest(),
+                None
             )
             .expect("method call must execute"),
             42
@@ -3032,7 +3071,7 @@ mod tests {
                  impl A { fn get() -> i64 { return 1; } } \
                  impl B { fn get() -> i64 { return 2; } } \
                  fn main() -> i64 { let a = A { v: 0 }; let b = B { v: 0 }; return a.get() * 10 + b.get(); }",
-                manifest()
+                manifest(), None
             )
             .expect("two types may each define the same method name"),
             12
@@ -3048,7 +3087,7 @@ mod tests {
             compile_source_to_interpreter_value(
                 "struct S { base: i64 } impl S { fn add(n: i64) -> i64 { return self.base + n; } } \
                  fn main() -> i64 { let s = S { base: 40 }; return s.add(2); }",
-                manifest()
+                manifest(), None
             )
             .expect("method with an argument"),
             42
@@ -3059,6 +3098,7 @@ mod tests {
             "struct S { base: i64 } impl S { fn add(n: i64) -> i64 { return self.base + n; } } \
              fn main() -> i64 { let s = S { base: 1 }; return s.add(1, 2); }",
             manifest(),
+            None,
         )
         .expect_err("too many arguments must be rejected");
         assert!(
@@ -3075,6 +3115,7 @@ mod tests {
         let error = compile_source_to_interpreter_value(
             "struct A { v: i64 } fn main() -> i64 { let a = A { v: 1 }; return a.nope(); }",
             manifest(),
+            None,
         )
         .expect_err("unknown method must be rejected");
         assert!(
@@ -3090,6 +3131,7 @@ mod tests {
         let error = compile_source_to_interpreter_value(
             "fn main() -> i64 { let x = 5; return x.get(); }",
             manifest(),
+            None,
         )
         .expect_err("a scalar receiver has no methods");
         assert!(error.contains("NoMethodOnType"), "unexpected error: {error}");
@@ -3105,6 +3147,7 @@ mod tests {
             "struct P { x: i64 } impl P { fn get() -> i64 { return self.x; } } \
              fn main() -> i64 { let p = P { x: 1 }; return get(); }",
             manifest(),
+            None,
         )
         .expect_err("a method must not be callable as a free function");
         // The rejection legitimately comes from whichever stage owns the name:
@@ -3131,7 +3174,8 @@ mod tests {
         assert_eq!(
             compile_source_to_interpreter_value(
                 "fn main() -> i64 { return unsafe { 7 }; }",
-                manifest()
+                manifest(),
+                None
             )
             .expect("unsafe block must execute"),
             7
@@ -3140,7 +3184,8 @@ mod tests {
         assert_eq!(
             compile_source_to_interpreter_value(
                 "fn main() -> i64 { return unsafe { let a = 2; let b = 3; a * b }; }",
-                manifest()
+                manifest(),
+                None
             )
             .expect("unsafe block with bindings"),
             6
@@ -3150,7 +3195,7 @@ mod tests {
         assert_eq!(
             compile_source_to_interpreter_value(
                 "fn main() -> i64 { let mut s = 0; for i in 0..5 { s += i; } return unsafe { s }; }",
-                manifest()
+                manifest(), None
             )
             .expect("unsafe block after a loop"),
             10
@@ -3161,6 +3206,7 @@ mod tests {
         compile_source_to_object(
             "fn main() -> i64 { unsafe { let x = 1; }; return 9; }",
             manifest(),
+            None,
         )
         .expect("statement-position unsafe block");
     }
@@ -3183,7 +3229,7 @@ mod tests {
                 "indexed element + bool",
             ),
         ] {
-            let error = compile_source_to_interpreter_value(source, manifest())
+            let error = compile_source_to_interpreter_value(source, manifest(), None)
                 .expect_err(&format!("unsafe must not permit {why}"));
             // Which stage catches it is not fixed — a given error may surface in
             // the type checker, in MIR lowering, or in MIR verification, and the
@@ -3210,6 +3256,7 @@ mod tests {
         let error = compile_source_to_interpreter_value(
             "fn main() -> i64 { return unsafe { uninitialized_local }; }",
             manifest(),
+            None,
         )
         .expect_err("reading an uninitialized local must be rejected");
         assert!(
@@ -3263,7 +3310,7 @@ mod tests {
             "fn f() { let x = .field; }",
             "fn f() { let x = foo(_, 1); }",
         ] {
-            let error = compile_source_to_interpreter_value(source, manifest())
+            let error = compile_source_to_interpreter_value(source, manifest(), None)
                 .expect_err("production driver must retain the Edition 1 parser profile");
             assert!(
                 error.contains("Parse error"),
@@ -3295,7 +3342,7 @@ mod tests {
                       fn main() -> i64 { \
                           return add(20, 22); \
                       }";
-        let value = compile_source_to_interpreter_value(source, manifest())
+        let value = compile_source_to_interpreter_value(source, manifest(), None)
             .expect("expression bodied function execution");
         assert_eq!(value, 42);
     }
@@ -3323,7 +3370,7 @@ mod tests {
                           let p = Point { where: 15, in: 25 }; \
                           return p.where + p.in; \
                       }";
-        let value = compile_source_to_interpreter_value(source, manifest())
+        let value = compile_source_to_interpreter_value(source, manifest(), None)
             .expect("contextual keywords where and in as struct fields");
         assert_eq!(value, 40);
     }
@@ -3343,7 +3390,7 @@ mod tests {
     fn source_pipeline_executes_unit_enum_variant_match_in_reference_machine() {
         let source = "enum Shade { Red, Blue } fn main() -> i64 { let shade = Shade::Blue(); return match shade { Shade::Red => 1, Shade::Blue => 2 }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("unit enum matching must execute on the reference machine"),
             2
         );
@@ -3353,7 +3400,7 @@ mod tests {
     fn source_pipeline_executes_enum_match_with_wildcard_payload() {
         let source = "enum Maybe { Some(i64), None } fn main() -> i64 { let maybe = Maybe::Some(41); return match maybe { Maybe::Some(_) => 42, Maybe::None => 0 }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("wildcard enum payload matching must execute on the reference machine"),
             42
         );
@@ -3363,7 +3410,7 @@ mod tests {
     fn source_pipeline_binds_enum_payload_in_match_arm() {
         let source = "enum Maybe { Some(i64), None } fn main() -> i64 { let maybe = Maybe::Some(41); return match maybe { Maybe::Some(value) => value, Maybe::None => 0 }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("enum payload binding must execute through verified MIR"),
             41
         );
@@ -3373,7 +3420,7 @@ mod tests {
     fn source_pipeline_matches_enum_payload_literals_in_order() {
         let source = "enum Maybe { Some(i64), None } fn main() -> i64 { let maybe = Maybe::Some(41); return match maybe { Maybe::Some(40) => 0, Maybe::Some(41) => 42, Maybe::Some(_) => 1, Maybe::None => 2 }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("enum payload literal tests must preserve ordered match semantics"),
             42
         );
@@ -3383,7 +3430,7 @@ mod tests {
     fn source_pipeline_matches_nested_enum_payload_and_binds_inner_value() {
         let source = "enum Inner { Value(i64), Empty } enum Outer { Wrap(Inner), None } fn main() -> i64 { let outer = Outer::Wrap(Inner::Value(9)); return match outer { Outer::Wrap(Inner::Value(value)) => value, Outer::Wrap(_) => 0, Outer::None => 1 }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("nested enum payload matching must execute through verified MIR"),
             9
         );
@@ -3394,7 +3441,7 @@ mod tests {
         let source =
             "fn main() -> i64 { let pair = (41, 0); return match pair { (value, _) => value }; }";
         assert_eq!(
-            compile_source_to_interpreter_value(source, manifest())
+            compile_source_to_interpreter_value(source, manifest(), None)
                 .expect("tuple pattern bindings must execute through verified MIR"),
             41
         );
