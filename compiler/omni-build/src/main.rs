@@ -154,7 +154,7 @@ fn link_executable(object_path: &Path, opts: &BuildOptions) -> Result<PathBuf, S
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| format!("object stem is not valid Unicode: {}", object_path.display()))?;
-    let exe_ext = if cfg!(target_os = "windows") { "exe" } else { "" };
+    let exe_ext = if cfg!(target_os = "windows") { ".exe" } else { "" };
     let executable_path = opts.output_dir.join(format!("{stem}{exe_ext}"));
 
     let status = Command::new(LINKER)
