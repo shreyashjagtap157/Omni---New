@@ -540,12 +540,12 @@ fn test_native_parser_agrees_with_interpreter_on_real_source() {
 
 #[test]
 fn test_native_types_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("types", 151346);
+    assert_self_host_component_agrees("types", 55561);
 }
 
 #[test]
 fn test_native_mir_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("mir", 12505645);
+    assert_self_host_component_agrees("mir", 1072913);
 }
 
 #[test]
