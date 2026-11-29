@@ -155,3 +155,331 @@ fn test_variable_declaration() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[test]
+fn test_use_after_move_is_rejected_with_precise_diagnostic() {
+    // `let q = p;` moves the struct `p` into `q`; a later field read `p.x`
+    // must fail as use of a moved place, with the MIR ownership verifier
+    // naming the moved place in its diagnostic.
+    let temp = TempTestDir::new("use_after_move");
+    let source = temp.source(
+        "use_after_move.omni",
+        "struct Point { x: i64, y: i64, }\n\
+         fn main() -> i64 {\n\
+             let p = Point { x: 3, y: 4 };\n\
+             let q = p;\n\
+             return p.x;\n\
+         }\n",
+    );
+    let output = Command::new(DRIVER)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        !output.status.success(),
+        "use-after-move program must be rejected: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("use of moved place"),
+        "diagnostic must name use of moved place, got: {stderr}"
+    );
+    assert!(stderr.contains("p"), "diagnostic must name the moved place `p`, got: {stderr}");
+}
+
+#[test]
+fn test_read_file_builtins_read_real_files_from_disk() {
+    // Self-host components can read arbitrary source files from disk via
+    // read_file_len / read_file_byte, not just driver-passed bytes.
+    let temp = TempTestDir::new("read_file");
+    temp.source("fixture.omni", "fn main() -> i64 { return 7; }");
+
+    // Build a small driver program that reads the fixture by path.
+    let fixture_path = temp.path().join("fixture.omni").display().to_string().replace('\\', "/");
+    let source = format!(
+        "fn main() -> i64 {{\n\
+         let n = read_file_len(\"{}\");\n\
+         let b = read_file_byte(\"{}\", 0);\n\
+         return n + b;\n\
+         }}\n",
+        fixture_path, fixture_path
+    );
+    let program = temp.source("readfile.omni", &source);
+    let output = Command::new(DRIVER)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "read_file program must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // "fn main() -> i64 { return 7; }" is 30 bytes; first byte is 'f' = 102.
+    assert!(stdout.contains("Exit code: 132"), "expected 30 + 102 = 132, got: {stdout}");
+}
+
+#[test]
+fn test_input_driven_lexer_reads_real_source_bytes() {
+    // The self-hosted lexer reads real source bytes from the host driver via
+    // input_len / input_byte instead of a fixed array. Feed it its own source
+    // and confirm it produces a deterministic result with observable stdout.
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let output = Command::new(DRIVER)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "input-driven lexer must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Exit code:"),
+        "driver must report an exit code for the lexer: {stdout}"
+    );
+    // The lexer prints its computed token/hash result via print_int.
+    assert!(
+        stdout.lines().any(|line| line.parse::<i64>().is_ok()),
+        "lexer must print its result to stdout: {stdout}"
+    );
+}
+
+#[test]
+fn test_input_driven_names_reads_real_source_bytes() {
+    // The self-hosted name resolver reads real source bytes via input_len /
+    // input_byte. Feed it its own source and confirm it produces a result.
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let names = workspace_root.join("compiler").join("omni-selfhost").join("names.omni");
+    let output = Command::new(DRIVER)
+        .arg(&names)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "input-driven names resolver must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Exit code:"),
+        "driver must report an exit code for the names resolver: {stdout}"
+    );
+}
+
+#[test]
+fn test_input_driven_types_reads_real_source_bytes() {
+    // The self-hosted type analyzer reads real source bytes via input_len /
+    // input_byte. Feed it its own source and confirm it produces a result.
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let types = workspace_root.join("compiler").join("omni-selfhost").join("types.omni");
+    let output = Command::new(DRIVER)
+        .arg(&types)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "input-driven types analyzer must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Exit code:"),
+        "driver must report an exit code for the types analyzer: {stdout}"
+    );
+}
+
+#[test]
+fn test_input_driven_mir_reads_real_source_bytes() {
+    // The self-hosted MIR generator reads real source bytes via input_len /
+    // input_byte. Feed it its own source and confirm it produces a result.
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let mir = workspace_root.join("compiler").join("omni-selfhost").join("mir.omni");
+    let output = Command::new(DRIVER)
+        .arg(&mir)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "input-driven MIR generator must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Exit code:"),
+        "driver must report an exit code for the MIR generator: {stdout}"
+    );
+}
+
+#[test]
+fn test_input_driven_parser_reads_real_source_bytes() {
+    // The self-hosted parser reads real source bytes from the host driver via
+    // input_len / input_byte instead of hardcoded values. Feed it its own source
+    // and confirm it produces a deterministic result.
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let parser = workspace_root.join("compiler").join("omni-selfhost").join("parser.omni");
+    let output = Command::new(DRIVER)
+        .arg(&parser)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "input-driven parser must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Exit code:"),
+        "driver must report an exit code for the parser: {stdout}"
+    );
+}
+
+#[test]
+fn test_native_lexer_agrees_with_interpreter_on_real_source() {
+    // Stage comparison: the self-hosted lexer must produce identical stdout
+    // under the reference machine and the native (Cranelift) backend when fed
+    // its own source bytes. This exercises print_int / input_len / input_byte
+    // builtins on both pipelines end to end.
+    //
+    // The differential point is the value printed by `print_int`, not the raw
+    // stdout bytes or the process exit status: the interpreter driver echoes an
+    // `Exit code:` line on stdout and exits 0, while the native binary passes
+    // `main()`'s return value to the OS as a C exit status (truncated mod 256),
+    // so the native process exits non-zero even though it printed the same value.
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+
+    // Interpreter (reference) output.
+    let interp_output = Command::new(DRIVER)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter lexer must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    let interp_value = extract_printed_int(&interp_stdout);
+    assert_eq!(
+        interp_value, 12850853,
+        "interpreter lexer must print 12850853 via print_int, got stdout: {interp_stdout}"
+    );
+
+    let temp = TempTestDir::new("native_lexer_differential");
+
+    // Native output: compile, link with cc, run, capture stdout.
+    let object = temp.path().join("lexer.o");
+    let executable = temp.path().join("lexer");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&lexer)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native lexer compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native lexer link failed");
+
+    let native_run = Command::new(&executable).output().expect("linked native lexer must run");
+    assert!(
+        native_run.status.code().is_some(),
+        "native lexer execution must produce a result: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_run.stdout),
+        String::from_utf8_lossy(&native_run.stderr)
+    );
+    let native_stdout = String::from_utf8_lossy(&native_run.stdout);
+    let native_value = extract_printed_int(&native_stdout);
+
+    // Both pipelines must print the same integer result via print_int.
+    assert_eq!(
+        native_value, interp_value,
+        "interpreter and native lexer print_int output disagree:\ninterpreter: {interp_stdout}\nnative: {native_stdout}"
+    );
+    // Sanity: the printed value matches the hand-computed expected result.
+    assert_eq!(
+        native_value, 12850853,
+        "lexer result must be 12850853, got native stdout: {native_stdout}"
+    );
+}
+
+/// Extract the first i64 printed on stdout (the `print_int` result).
+fn extract_printed_int(stdout: &str) -> i64 {
+    stdout
+        .split_whitespace()
+        .filter_map(|token| token.parse::<i64>().ok())
+        .next()
+        .expect("stdout must contain a printed integer")
+}
+
+#[test]
+fn test_field_read_after_move_of_another_binding_succeeds() {
+    // `let q = p;` moves `p` into `q`; reading `q.x` must succeed since `q`
+    // owns the value.
+    let temp = TempTestDir::new("field_read_after_move");
+    let source = temp.source(
+        "field_read_after_move.omni",
+        "struct Point { x: i64, y: i64, }\n\
+         fn main() -> i64 {\n\
+             let p = Point { x: 3, y: 4 };\n\
+             let q = p;\n\
+             return q.x + q.y;\n\
+         }\n",
+    );
+    let output = Command::new(DRIVER)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+
+    assert!(
+        output.status.success(),
+        "field read after move must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Exit code: 7"),
+        "driver did not compute q.x + q.y: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

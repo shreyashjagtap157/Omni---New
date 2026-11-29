@@ -1,6 +1,7 @@
 //! Omni Compiler Driver CLI Entry Point
 //! Fully featured argument parser supporting input files, optimization levels, and output targets.
 
+use omni_effects::EffectRow;
 use omni_types::ast::{BinOp, Expr, GenericFnDef, Lit, StructDef, TypeSpec, UnOp};
 use omni_types::checker::SubstEnv;
 use std::collections::{HashMap, HashSet};
@@ -71,6 +72,64 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     }
 
     Ok(Args { input_file, output_file, opt_level, emit_native: selected_mode.unwrap_or(false) })
+}
+
+/// Register the host-provided input builtins in the type checker so that
+/// self-hosted compiler components can read real source bytes through the
+/// reference machine. These are not source-defined functions: the interpreter
+/// handles `input_len` / `input_byte` directly, and the type checker only needs
+/// their signatures to validate calls.
+fn register_input_builtins(checker: &mut omni_types::TypeChecker) {
+    checker.register_fn(GenericFnDef {
+        name: "input_len".to_string(),
+        type_params: vec![],
+        bounds: vec![],
+        params: vec![],
+        return_type: TypeSpec::Int,
+        effects: EffectRow::pure(),
+        capabilities: vec![],
+        body: Expr::Literal(Lit::Int(0)),
+    });
+    checker.register_fn(GenericFnDef {
+        name: "input_byte".to_string(),
+        type_params: vec![],
+        bounds: vec![],
+        params: vec![("index".to_string(), TypeSpec::Int)],
+        return_type: TypeSpec::Int,
+        effects: EffectRow::pure(),
+        capabilities: vec![],
+        body: Expr::Literal(Lit::Int(0)),
+    });
+    checker.register_fn(GenericFnDef {
+        name: "read_file_len".to_string(),
+        type_params: vec![],
+        bounds: vec![],
+        params: vec![("path".to_string(), TypeSpec::String)],
+        return_type: TypeSpec::Int,
+        effects: EffectRow::pure(),
+        capabilities: vec![],
+        body: Expr::Literal(Lit::Int(0)),
+    });
+    checker.register_fn(GenericFnDef {
+        name: "read_file_byte".to_string(),
+        type_params: vec![],
+        bounds: vec![],
+        params: vec![("path".to_string(), TypeSpec::String), ("index".to_string(), TypeSpec::Int)],
+        return_type: TypeSpec::Int,
+        effects: EffectRow::pure(),
+        capabilities: vec![],
+        body: Expr::Literal(Lit::Int(0)),
+    });
+    checker.register_fn(GenericFnDef {
+        name: "print_int".to_string(),
+        type_params: vec![],
+        bounds: vec![],
+        params: vec![("value".to_string(), TypeSpec::Int)],
+        return_type: TypeSpec::Int,
+        effects: EffectRow::pure(),
+        capabilities: vec![],
+        body: Expr::Literal(Lit::Int(0)),
+    });
 }
 
 /// Apply the Stage-0 feature profile to a successfully parsed program.
@@ -159,6 +218,18 @@ fn lower_to_concrete_program_with_profile(
 
     let syntax = parsed.syntax();
     let mut resolver = omni_names::Resolver::new(0, 0);
+    // Host-provided input builtins are not source-declared, so predeclare them
+    // in the global rib so name resolution can bind references to them.
+    for builtin in ["input_len", "input_byte", "read_file_len", "read_file_byte", "print_int"] {
+        if let Err(omni_names::ResolveError::ShadowingViolation { .. }) = resolver.declare(builtin)
+        {
+            // A user-defined name colliding with a builtin is a genuine error;
+            // surface it through the normal resolver error path below.
+            return Err(format!(
+                "Name resolution error: builtin '{builtin}' is shadowed by a user definition"
+            ));
+        }
+    }
     resolver
         .resolve_source(&syntax)
         .map_err(|errors| format!("Name resolution error: {:?}", errors))?;
@@ -196,6 +267,7 @@ fn lower_to_concrete_program_with_profile(
     for func in &functions {
         checker.register_fn(func.clone());
     }
+    register_input_builtins(&mut checker);
 
     let empty_env = SubstEnv::new();
     for func in &functions {
@@ -288,6 +360,7 @@ pub fn compile_source_to_interpreter_value(
     let mir = lower_to_verified_mir(source_code, manifest)?;
 
     let mut interpreter = omni_machine::Interpreter::new_with_program(mir);
+    interpreter.set_source_bytes(source_code.as_bytes().to_vec());
     let value = interpreter
         .execute_function("main", vec![])
         .map_err(|e| format!("Machine execution error: {:?}", e))?;
@@ -331,7 +404,7 @@ pub fn compile_source_to_object(
     let mir = lowering.lower_hir_program(hir).map_err(|e| format!("MIR lowering error: {}", e))?;
     omni_verify::MirVerifier::verify_program(&mir)
         .map_err(|e| format!("MIR verification error: {:?}", e))?;
-    omni_codegen::compile_verified_mir_program(&program, &mir)
+    omni_codegen::compile_verified_mir_program(&program, &mir, source_code.as_bytes())
 }
 
 fn semantic_type_aliases_from_cst(

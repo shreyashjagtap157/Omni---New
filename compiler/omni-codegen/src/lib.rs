@@ -1,13 +1,86 @@
 //! Native Code Generation via Cranelift for Omni.
 
-use cranelift_codegen::ir::InstBuilder;
-use cranelift_codegen::ir::{types, AbiParam, Signature, StackSlot, StackSlotData, StackSlotKind};
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::immediates::Imm64;
+use cranelift_codegen::ir::{types, AbiParam, StackSlot, StackSlotData, StackSlotKind};
+use cranelift_codegen::ir::{
+    ExternalName, GlobalValueData, InstBuilder, MemFlags, Signature, UserExternalName,
+};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{Linkage, Module};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::collections::HashMap;
 use target_lexicon::Triple;
+
+// Host-provided interpreter builtins that the native backend must implement
+// directly instead of lowering to their trivial monomorphized bodies (which
+// just return a literal 0). See `register_input_builtins` in omni-driver.
+const BUILTIN_PRINT_INT: &str = "print_int";
+const BUILTIN_INPUT_LEN: &str = "input_len";
+const BUILTIN_INPUT_BYTE: &str = "input_byte";
+const BUILTIN_READ_FILE_LEN: &str = "read_file_len";
+const BUILTIN_READ_FILE_BYTE: &str = "read_file_byte";
+
+const BUILTINS: &[&str] = &[
+    BUILTIN_PRINT_INT,
+    BUILTIN_INPUT_LEN,
+    BUILTIN_INPUT_BYTE,
+    BUILTIN_READ_FILE_LEN,
+    BUILTIN_READ_FILE_BYTE,
+];
+
+/// Handles for the host-provided builtins declared into the native object.
+///
+/// `input_len` needs no data object (its result is a constant), but
+/// `input_byte` reads from the embedded source bytes and `print_int` writes
+/// through libc `printf` using an embedded format string. `read_file_*`
+/// builtins are not natively implemented yet because `String` has no native
+/// ABI representation; they lower to their "unreadable" defaults.
+struct BuiltinState {
+    /// Imported `printf` for `print_int`, declared lazily on first use.
+    printf_func: Option<FuncId>,
+    /// Embedded `"%lld\n\0"` format string for `print_int`, declared lazily.
+    format_data: Option<DataId>,
+    /// Embedded source bytes for `input_byte`.
+    source_data: Option<DataId>,
+    source_len: usize,
+}
+
+impl BuiltinState {
+    fn new(source_len: usize) -> Self {
+        Self { printf_func: None, format_data: None, source_data: None, source_len }
+    }
+
+    fn is_builtin(fn_name: &str) -> bool {
+        BUILTINS.contains(&fn_name)
+    }
+
+    /// Lazily declare libc `printf` and its format string. Called only when a
+    /// `print_int` call site is actually emitted, so unused builtins leave no
+    /// unresolved `printf` import behind.
+    fn ensure_printf(&mut self, module: &mut ObjectModule) -> Result<(FuncId, DataId), String> {
+        if let (Some(func), Some(data)) = (self.printf_func, self.format_data) {
+            return Ok((func, data));
+        }
+        let printf_signature = {
+            let mut sig = Signature::new(module.isa().default_call_conv());
+            sig.params.push(AbiParam::new(types::I64)); // format string pointer
+            sig.params.push(AbiParam::new(types::I64)); // integer value
+            sig.returns.push(AbiParam::new(types::I32)); // char count (ignored)
+            sig
+        };
+        let func = module
+            .declare_function("printf", Linkage::Import, &printf_signature)
+            .map_err(|e| format!("Builtin declaration error: {}", e))?;
+        let data = module
+            .declare_data("__omni_format_printf", Linkage::Local, false, false)
+            .map_err(|e| format!("Builtin data declaration error: {}", e))?;
+        self.printf_func = Some(func);
+        self.format_data = Some(data);
+        Ok((func, data))
+    }
+}
 /// Compiles a fully qualified, concrete monomorphized program to a native object file.
 /// This is the only source of native emission; frontend orchestration belongs to omni-driver.
 fn native_abi_type_from_ty(
@@ -338,25 +411,35 @@ pub fn compile_monomorphized_program_with_structs(
     let mut lowering = omni_mir::lower::LoweringContext::new();
     lowering.set_struct_defs(struct_defs);
     let mir_prog = lowering.lower_monomorphized_program(prog)?;
-    compile_verified_mir_program(prog, &mir_prog)
+    // The monomorphized-program entry points are used by tests and by
+    // tooling that has no host source; builtins then see an empty input.
+    compile_verified_mir_program(prog, &mir_prog, &[])
 }
 
 /// Emit native code from a caller-supplied MIR program after independent verification.
+///
+/// `source_bytes` is the host program source made available to the
+/// `input_len`/`input_byte` builtins (the same bytes the reference machine
+/// sees via `set_source_bytes`). Builtins that read files are not yet natively
+/// implemented because `String` has no native ABI representation, so they
+/// lower to their "unreadable" defaults.
 pub fn compile_verified_mir_program(
     prog: &omni_mir::MonomorphizedProgram,
     mir_prog: &omni_mir::ir::MirProgram,
+    source_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
     omni_verify::MirVerifier::verify_program(mir_prog)
         .map_err(|e| format!("Pre-codegen MIR verification failed: {}", e))?;
     if mir_prog.functions.is_empty() {
         return Err("Cannot compile empty MIR program".into());
     }
-    compile_mir_program(prog, mir_prog)
+    compile_mir_program(prog, mir_prog, source_bytes)
 }
 
 fn compile_mir_program(
     prog: &omni_mir::MonomorphizedProgram,
     mir_prog: &omni_mir::ir::MirProgram,
+    source_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
     let mut flag_builder = settings::builder();
     flag_builder.set("opt_level", "speed").map_err(|e| e.to_string())?;
@@ -375,6 +458,21 @@ fn compile_mir_program(
     .map_err(|e| format!("Object builder error: {}", e))?;
     let mut module = ObjectModule::new(builder);
 
+    let mut builtins = BuiltinState::new(source_bytes.len());
+
+    // Host-provided builtins that the native backend implements directly.
+    // `printf` and its format string are declared lazily on first `print_int`
+    // call so object files without `print_int` carry no unresolved imports.
+    // Builtins are skipped as regular functions below: their bodies are
+    // trivial literals, and calls to them are lowered inline instead.
+    if !source_bytes.is_empty() {
+        builtins.source_data = Some(
+            module
+                .declare_data("__omni_source_bytes", Linkage::Local, false, false)
+                .map_err(|e| format!("Builtin data declaration error: {}", e))?,
+        );
+    }
+
     let mut function_ids = std::collections::HashMap::new();
 
     // Stage 4C: TargetLayout is the single authority for aggregate size,
@@ -388,9 +486,14 @@ fn compile_mir_program(
 
     // Precompute one concrete backend ABI for every function, then predeclare
     // every function with exactly that signature before emitting any body.
+    // Host-provided builtins are skipped: they are not emitted as functions
+    // and their calls are lowered inline.
     let pointer_type = module.isa().pointer_type();
     let mut function_abis = std::collections::HashMap::new();
     for mir_func in &mir_prog.functions {
+        if BuiltinState::is_builtin(&mir_func.name) {
+            continue;
+        }
         let source_def =
             prog.functions.iter().find(|f| f.name == mir_func.name).ok_or_else(|| {
                 format!("Codegen error: missing source function '{}'", mir_func.name)
@@ -412,6 +515,11 @@ fn compile_mir_program(
     }
 
     for mir_func in &mir_prog.functions {
+        // Host-provided builtins are implemented inline at call sites, not
+        // emitted as functions.
+        if BuiltinState::is_builtin(&mir_func.name) {
+            continue;
+        }
         let func_id = *function_ids.get(&mir_func.name).ok_or_else(|| {
             format!("Codegen error: function '{}' was not predeclared", mir_func.name)
         })?;
@@ -943,6 +1051,27 @@ fn compile_mir_program(
                         Some(name) => name,
                         None => continue,
                     };
+
+                    // Host-provided builtins are implemented natively instead of
+                    // being lowered as ordinary functions whose monomorphized
+                    // bodies just return a literal 0. Their call sites are
+                    // lowered inline and execution continues at `target`.
+                    if BuiltinState::is_builtin(&fn_name) {
+                        emit_builtin_call(
+                            &mut builder,
+                            &mut module,
+                            &mut emitter,
+                            &mut builtins,
+                            &fn_name,
+                            args.as_slice(),
+                            destination.clone(),
+                        )?;
+                        let target_cl = *cl_blocks.get(&target.index()).ok_or_else(|| {
+                            format!("Codegen error: undefined call target {:?}", target)
+                        })?;
+                        builder.ins().jump(target_cl, &[]);
+                        continue;
+                    }
                     let source_callee =
                         prog.functions.iter().find(|f| f.name == *fn_name).ok_or_else(|| {
                             format!("Codegen error: call target '{}' not found", fn_name)
@@ -1113,10 +1242,152 @@ fn compile_mir_program(
         module.clear_context(&mut ctx);
     }
 
+    // Define the embedded data objects referenced by builtin call sites.
+    if let Some(data_id) = builtins.format_data {
+        let mut desc = DataDescription::new();
+        desc.define(b"%lld\n\0".to_vec().into_boxed_slice());
+        module
+            .define_data(data_id, &desc)
+            .map_err(|e| format!("Builtin data definition error: {}", e))?;
+    }
+    if let Some(data_id) = builtins.source_data {
+        let mut desc = DataDescription::new();
+        desc.define(source_bytes.to_vec().into_boxed_slice());
+        module
+            .define_data(data_id, &desc)
+            .map_err(|e| format!("Builtin data definition error: {}", e))?;
+    }
+
     let product = module.finish();
     let mut buffer = Vec::new();
     product.object.emit(&mut buffer).map_err(|e| format!("Object emission error: {}", e))?;
     Ok(buffer)
+}
+
+/// Emits a call to a host-provided interpreter builtin directly in native
+/// code, so the compiled binary behaves like the reference machine instead of
+/// lowering to the trivial monomorphized body that just returns 0.
+///
+/// - `print_int(value)` -> imports libc `printf` with an embedded
+///   `"%lld\n\0"` format string, writes to stdout, returns `value`.
+/// - `input_len()` -> the constant number of embedded source bytes.
+/// - `input_byte(index)` -> loads the byte at `index` from the embedded source
+///   bytes (0 when out of bounds), matching `Interpreter` semantics exactly.
+/// - `read_file_len` / `read_file_byte` -> not natively implemented yet
+///   because `String` has no native ABI representation; they lower to their
+///   "unreadable" defaults (-1 / 0).
+///
+/// On every path the result (or default) is stored into `destination` when
+/// present, then control continues at `target` (handled by the caller).
+fn emit_builtin_call(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    emitter: &mut PlaceEmitter<'_, '_>,
+    builtins: &mut BuiltinState,
+    fn_name: &str,
+    args: &[omni_mir::ir::Operand],
+    destination: Option<omni_mir::ir::Place>,
+) -> Result<(), String> {
+    let result = match fn_name {
+        BUILTIN_PRINT_INT => {
+            let [value] = args else {
+                return Err("Codegen error: print_int requires exactly 1 argument".into());
+            };
+            let value = lower_operand_to_cl(
+                builder,
+                emitter,
+                module,
+                &std::collections::HashMap::new(),
+                value,
+            )?;
+            // Lazily declare printf and its format string on first use, so
+            // object files without `print_int` carry no unresolved imports.
+            let (printf_func, format_data) = builtins.ensure_printf(module)?;
+            // Load the address of the embedded `"%lld\n\0"` format string.
+            let format_name_ref = builder.func.declare_imported_user_function(UserExternalName {
+                namespace: 1,
+                index: format_data.as_u32(),
+            });
+            let format_gv = builder.func.create_global_value(GlobalValueData::Symbol {
+                name: ExternalName::user(format_name_ref),
+                offset: Imm64::new(0),
+                colocated: true,
+                tls: false,
+            });
+            let fmt_ptr = builder.ins().symbol_value(types::I64, format_gv);
+            // Import libc `printf` into this function and call it.
+            let printf_ref = module.declare_func_in_func(printf_func, builder.func);
+            let _call = builder.ins().call(printf_ref, &[fmt_ptr, value]);
+            // `printf` returns a char count; the builtin returns `value`.
+            value
+        }
+        BUILTIN_INPUT_LEN => builder.ins().iconst(types::I64, builtins.source_len as i64),
+        BUILTIN_INPUT_BYTE => {
+            let [index] = args else {
+                return Err("Codegen error: input_byte requires exactly 1 argument".into());
+            };
+            let index_val = lower_operand_to_cl(
+                builder,
+                emitter,
+                module,
+                &std::collections::HashMap::new(),
+                index,
+            )?;
+            if let Some(data_id) = builtins.source_data {
+                let source_name_ref =
+                    builder.func.declare_imported_user_function(UserExternalName {
+                        namespace: 1,
+                        index: data_id.as_u32(),
+                    });
+                let gv = builder.func.create_global_value(GlobalValueData::Symbol {
+                    name: ExternalName::user(source_name_ref),
+                    offset: Imm64::new(0),
+                    colocated: true,
+                    tls: false,
+                });
+                let base_ptr = builder.ins().symbol_value(types::I64, gv);
+                let addr = builder.ins().iadd(base_ptr, index_val);
+                // Bounds check matching the interpreter: 0 <= index < source_len,
+                // otherwise return 0 without trapping.
+                let len_val = builder.ins().iconst(types::I64, builtins.source_len as i64);
+                let in_bounds = builder.ins().icmp(IntCC::SignedLessThan, index_val, len_val);
+                let non_negative =
+                    builder.ins().icmp_imm(IntCC::SignedGreaterThanOrEqual, index_val, 0);
+                let valid = builder.ins().band(in_bounds, non_negative);
+                let byte = builder.ins().load(types::I8, MemFlags::trusted(), addr, 0);
+                let byte_ext = builder.ins().uextend(types::I64, byte);
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.ins().select(valid, byte_ext, zero)
+            } else {
+                builder.ins().iconst(types::I64, 0)
+            }
+        }
+        BUILTIN_READ_FILE_LEN => builder.ins().iconst(types::I64, -1),
+        BUILTIN_READ_FILE_BYTE => builder.ins().iconst(types::I64, 0),
+        _ => {
+            return Err(format!("Codegen error: unknown builtin '{fn_name}'"));
+        }
+    };
+
+    if let Some(dest) = destination {
+        if dest.is_local() {
+            let variable = match emitter.storage.get(&dest.local) {
+                Some(NativeStorage::Scalar(variable)) => *variable,
+                _ => {
+                    return Err(format!(
+                        "Codegen error: builtin '{fn_name}' destination {:?} has no scalar native storage",
+                        dest
+                    ));
+                }
+            };
+            builder.def_var(variable, result);
+        } else {
+            return Err(format!(
+                "Codegen error: builtin '{fn_name}' destination must be a whole scalar local"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Per-function lowering context for Stage 4C place resolution.
@@ -2756,7 +3027,7 @@ mod tests {
         omni_verify::MirVerifier::verify_program(&mir).expect("hand-built CFG must verify");
 
         let source_program = omni_mir::MonomorphizedProgram { functions: vec![source] };
-        let object = compile_mir_program(&source_program, &mir).expect("CFG native emission");
+        let object = compile_mir_program(&source_program, &mir, &[]).expect("CFG native emission");
 
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let stem = format!(
@@ -2847,9 +3118,12 @@ mod tests {
         omni_verify::MirVerifier::verify_program(&mir)
             .expect("MIR fixture must be internally typed");
 
-        let err =
-            compile_mir_program(&omni_mir::MonomorphizedProgram { functions: vec![source] }, &mir)
-                .expect_err("source Bool and MIR Int must not share an ABI class");
+        let err = compile_mir_program(
+            &omni_mir::MonomorphizedProgram { functions: vec![source] },
+            &mir,
+            &[],
+        )
+        .expect_err("source Bool and MIR Int must not share an ABI class");
         assert!(err.contains("source/MIR semantic type mismatch"));
     }
 
@@ -2943,8 +3217,9 @@ mod tests {
             enum_defs: std::collections::HashMap::new(),
         };
 
-        let err = compile_mir_program(&MonomorphizedProgram { functions: vec![touch, main] }, &mir)
-            .expect_err("native backend must not erase a MIR cleanup edge");
+        let err =
+            compile_mir_program(&MonomorphizedProgram { functions: vec![touch, main] }, &mir, &[])
+                .expect_err("native backend must not erase a MIR cleanup edge");
         assert!(err.contains("unsupported cleanup/unwind edge"));
     }
 
@@ -3063,7 +3338,7 @@ mod tests {
             enum_defs: std::collections::HashMap::new(),
         };
         let source = MonomorphizedProgram { functions: vec![callee_source, caller_source] };
-        let object = compile_verified_mir_program(&source, &mir)
+        let object = compile_verified_mir_program(&source, &mir, &[])
             .expect("typed FnPtr call must pass verification and native emission");
 
         use object::{Object, ObjectSymbol};
