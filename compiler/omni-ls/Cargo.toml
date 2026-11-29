@@ -14,3 +14,5 @@ cranelift-object = "0.110"
 omni-types = { path = "../omni-types" }
 omni-hir = { path = "../omni-hir" }
 omni-verify = { path = "../omni-verify" }
+omni-parse = { path = "../omni-parse" }
+omni-names = { path = "../omni-names" }

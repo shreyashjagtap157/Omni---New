@@ -493,6 +493,8 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "omni-hir",
+ "omni-names",
+ "omni-parse",
  "omni-types",
  "omni-verify",
 ]
