@@ -4,9 +4,11 @@
 //! delegation to `omni-build`. This is the package half of inventory item
 //! COMP-019 (package/build tools); `omni-build` covers the build half.
 //!
-//! The manifest format is a small, dependency-free key/value format so that
-//! `omni-pkg` itself has no runtime dependencies beyond the standard library
-//! and can be built by the Rust trust seed.
+//! The manifest format is a small key/value format so that `omni-pkg`
+//! itself has no runtime dependencies beyond the standard library and can
+//! be built by the Rust trust seed. Packages may declare dependencies via
+//! the optional `deps` key; resolution validates each declared dependency
+//! name without requiring network access.
 
 use std::env;
 use std::fs;
@@ -21,6 +23,7 @@ struct Manifest {
     name: String,
     version: String,
     sources: Vec<PathBuf>,
+    deps: Vec<String>,
 }
 
 /// A validation error encountered while loading or checking a manifest.
@@ -51,6 +54,7 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Manifest, PkgError> {
     let mut name: Option<String> = None;
     let mut version: Option<String> = None;
     let mut sources: Vec<PathBuf> = Vec::new();
+    let mut deps: Vec<String> = Vec::new();
 
     for (lineno, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim();
@@ -85,6 +89,22 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Manifest, PkgError> {
                     }
                 }
             }
+            "deps" => {
+                // `deps = ["dep-a", "dep-b"]`
+                let inner =
+                    value.strip_prefix('[').and_then(|v| v.strip_suffix(']')).ok_or_else(|| {
+                        PkgError::Manifest(format!(
+                            "{path:?}:{}: `deps` must be a list",
+                            lineno + 1
+                        ))
+                    })?;
+                for item in inner.split(',') {
+                    let item = item.trim().trim_matches('"');
+                    if !item.is_empty() {
+                        deps.push(item.to_string());
+                    }
+                }
+            }
             other => {
                 return Err(PkgError::Manifest(format!(
                     "{path:?}:{}: unknown key `{other}`",
@@ -103,7 +123,7 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Manifest, PkgError> {
         )));
     }
 
-    Ok(Manifest { name, version, sources })
+    Ok(Manifest { name, version, sources, deps })
 }
 
 /// Locate the package manifest for `dir`, defaulting to `dir/omni-pkg.toml`.
@@ -130,6 +150,18 @@ fn resolve_sources(dir: &Path, manifest: &Manifest) -> Result<Vec<PathBuf>, PkgE
         resolved.push(full);
     }
     Ok(resolved)
+}
+
+/// Resolve each declared dependency name. Without a package registry this is a
+/// name-validation step: every dependency must be a non-empty package name. A
+/// future registry integration would fetch/verify each dependency here.
+fn resolve_dependencies(manifest: &Manifest) -> Result<(), PkgError> {
+    for dep in &manifest.deps {
+        if dep.is_empty() || dep.contains('/') || dep.contains('\\') {
+            return Err(PkgError::Manifest(format!("invalid dependency name: `{dep}`")));
+        }
+    }
+    Ok(())
 }
 
 /// Create a sample manifest in `dir`.
@@ -161,12 +193,14 @@ sources = ["src/main.omni"]
 /// Validate a package manifest without building.
 fn check_package(dir: &Path) -> Result<(), PkgError> {
     let manifest = load_manifest(dir)?;
-    let _sources = resolve_sources(dir, &manifest)?;
+    resolve_sources(dir, &manifest)?;
+    resolve_dependencies(&manifest)?;
     println!(
-        "package {} v{} OK ({} source(s))",
+        "package {} v{} OK ({} source(s), {} dependency(ies))",
         manifest.name,
         manifest.version,
-        manifest.sources.len()
+        manifest.sources.len(),
+        manifest.deps.len()
     );
     Ok(())
 }
@@ -195,6 +229,7 @@ fn discover_build() -> Result<PathBuf, PkgError> {
 fn build_package(dir: &Path) -> Result<(), PkgError> {
     let manifest = load_manifest(dir)?;
     let sources = resolve_sources(dir, &manifest)?;
+    resolve_dependencies(&manifest)?;
     let build = discover_build()?;
     let out_dir = dir.join("target");
     for src in &sources {
@@ -222,6 +257,7 @@ fn build_package(dir: &Path) -> Result<(), PkgError> {
 fn run_package(dir: &Path) -> Result<(), PkgError> {
     let manifest = load_manifest(dir)?;
     let sources = resolve_sources(dir, &manifest)?;
+    resolve_dependencies(&manifest)?;
     let build = discover_build()?;
     let out_dir = dir.join("target");
     let src = &sources[0];
@@ -457,6 +493,76 @@ sources = ["src/main.omni", "src/lib.omni"]
         assert!(
             err.to_string().contains("unknown subcommand"),
             "unknown subcommand must error: {err}"
+        );
+    }
+
+    #[test]
+    fn parse_manifest_parses_deps() {
+        let manifest = parse_manifest(
+            r#"name = "demo"
+version = "1.0.0"
+sources = ["src/main.omni"]
+deps = ["dep-a", "dep-b"]
+"#,
+            Path::new("omni-pkg.toml"),
+        )
+        .expect("manifest with deps must parse");
+        assert_eq!(manifest.deps, vec!["dep-a".to_string(), "dep-b".to_string()]);
+    }
+
+    #[test]
+    fn resolve_dependencies_rejects_empty_dep_name() {
+        let manifest = Manifest {
+            name: "x".into(),
+            version: "1.0".into(),
+            sources: vec![PathBuf::from("a.omni")],
+            deps: vec!["".into()],
+        };
+        let err = resolve_dependencies(&manifest).unwrap_err();
+        assert!(
+            err.to_string().contains("invalid dependency name"),
+            "empty dep name must error: {err}"
+        );
+    }
+
+    #[test]
+    fn resolve_dependencies_rejects_path_like_dep_name() {
+        let manifest = Manifest {
+            name: "x".into(),
+            version: "1.0".into(),
+            sources: vec![PathBuf::from("a.omni")],
+            deps: vec!["bad/name".into()],
+        };
+        let err = resolve_dependencies(&manifest).unwrap_err();
+        assert!(
+            err.to_string().contains("invalid dependency name"),
+            "path-like dep name must error: {err}"
+        );
+    }
+
+    #[test]
+    fn check_package_reports_dependencies() {
+        let dir = temp_dir("checkdeps");
+        write_manifest(
+            &dir,
+            "name = \"demo\"\nversion = \"0.1.0\"\nsources = [\"src/main.omni\"]\ndeps = [\"lib-a\"]",
+        );
+        write_source(&dir, "main.omni", "fn main() -> i64 { return 1; }");
+        check_package(&dir).expect("valid package with deps must check OK");
+    }
+
+    #[test]
+    fn check_package_rejects_invalid_dependency() {
+        let dir = temp_dir("checkbaddep");
+        write_manifest(
+            &dir,
+            "name = \"demo\"\nversion = \"0.1.0\"\nsources = [\"src/main.omni\"]\ndeps = [\"bad/name\"]",
+        );
+        write_source(&dir, "main.omni", "fn main() -> i64 { return 1; }");
+        let err = check_package(&dir).unwrap_err();
+        assert!(
+            err.to_string().contains("invalid dependency name"),
+            "invalid dep name must error: {err}"
         );
     }
 }
