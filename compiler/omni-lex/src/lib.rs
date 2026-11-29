@@ -5,6 +5,8 @@ pub mod scanner;
 pub mod token;
 
 #[cfg(test)]
+mod fuzz;
+#[cfg(test)]
 mod security_tests;
 #[cfg(test)]
 mod tests;
