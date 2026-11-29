@@ -34,30 +34,50 @@ Per §20 of the Master Charter:
 
 ## 3. Experimental Omni-written micro-prototypes (not operational compiler stages)
 
-The files below are early experiments written in Omni. Their current source is deliberately small and uses fixed, hand-authored examples. They are useful for exercising the existing compiler on Omni syntax and for exploring representations, but they are **not yet input-driven compiler components** and must not be described as a working self-hosted frontend or compiler.
+The files below are early experiments written in Omni. They exercise the Stage-0 Rust compiler on real Omni syntax and explore compiler representations, but they are **hand-authored experiments, not operational compiler stages** and must not be described as a working self-hosted frontend or compiler. They do not yet form a complete lexer → parser → type-checker → MIR → codegen pipeline, cannot compile arbitrary Omni source, and are not connected to one another (there is no module/linker story between `.omni` files).
 
-1. **`lexer.omni` — fixed-input scanner experiment**
-   - `main` embeds one fixed ASCII source byte array and scans a narrow subset of identifiers, decimal integers, selected keywords, operators and delimiters.
-   - It does not expose a token stream to another module; it returns a token-count/hash value. The declared `Token` structure is not used to produce tokens.
-   - It does not yet implement the normative lexical contract: arbitrary source input, full Unicode identifiers, complete literal/comment/trivia handling, source-span diagnostics, malformed-input behavior or recovery.
+All five fixtures are **input-driven**: each reads real source bytes from the host driver via `input_len`/`input_byte` (none embeds fixed input tables), and all five pass interpreter-vs-native differential agreement (the interpreter reference machine and the native Cranelift backend print the identical `print_int` result on each fixture's own source), verified by `test_self_host_lexer_emits_identical_token_streams` and the `test_native_*_agrees_with_interpreter_on_real_source` tests in `compiler/omni-driver/tests/cli_smoke.rs`.
 
-2. **`parser.omni` — AST-encoding experiment**
-   - It manually calls helper functions with preselected integer values to encode a sample signature, expressions and statements.
-   - It does not consume lexer output, inspect source text, recognize productions, construct a general AST, or report parse diagnostics. Despite the historical filename/comment, this is not yet a recursive-descent parser.
+1. **`lexer.omni` — input-driven token-stream emitter**
+   - Scans real source bytes via `input_len`/`input_byte` and emits `(kind, start, length)` triples per token plus an EOF sentinel (kind 0), one `print_int` per line.
+   - Recognizes identifiers/keywords (`fn`, `let`, `mut`, `struct`, `return`, `if`, `else`, `while`), integer literals, and single + multi-char punctuation (`->`, `==`, `!=`, `<=`, `>=`, `<<`, `>>`, `&&`, `||`).
+   - Does not yet implement the full normative lexical contract: arbitrary source input beyond the byte subset scanned, full Unicode identifiers, complete literal/comment/trivia handling, source-span diagnostics, malformed-input behavior or recovery.
 
-3. **`names.omni` — bounded scope-lookup experiment**
-   - It initializes fixed arrays of integer name IDs, scope levels and symbol-kind values, then demonstrates reverse lookup and a simple shadowing case.
-   - It is not connected to parsed identifiers or declarations and does not yet implement general module, namespace, declaration, visibility or error-resolution behavior.
+2. **`parser.omni` — input-driven tokenizer**
+   - Reads real source bytes via `input_len`/`input_byte` and tokenizes them (identifiers, integer literals, punctuation, multi-char operators).
+   - Returns a deterministic token-count/hash derived purely from the input.
+   - It does **not** consume lexer output, recognize productions, construct a general AST, or report parse diagnostics. Despite the historical filename/comment, this is not yet a recursive-descent parser.
 
-4. **`types.omni` — operator-rule experiment**
-   - It evaluates a small set of hard-coded integer type tags and binary/conditional typing cases.
-   - It is not connected to parsed expressions or resolved symbols and does not implement a general type representation, unification, inference, generics, traits, effects or diagnostics.
+3. **`names.omni` — input-driven name resolver simulator**
+   - Scans real source bytes via `input_len`/`input_byte`, collects identifiers with their lexical scope level (`{`/`}` open/close a scope), and simulates shadowing resolution on the scanned symbols.
+   - Emits `count * 10000 + shadowed * 100 + total`. Expected differential value: `2550016`.
+   - Not connected to parsed identifiers or declarations; does not implement general module, namespace, declaration, visibility or error-resolution behavior.
 
-5. **`mir.omni` — hand-constructed CFG encoding experiment**
-   - It constructs three sample blocks and terminators directly, then returns a composite integer.
-   - It does not lower parsed or typed source, define the production MIR data model, run MIR verification, or establish semantic preservation.
+4. **`types.omni` — input-driven type analyzer**
+   - Reads real source bytes via `input_len`/`input_byte`, tokenizes binary operators, and type-checks each scanned operator with `i64` operands via `check_binary_op_type`, accumulating a purely input-derived result (`op_hash + op_count * 100 + type_sum`).
+   - Expected differential value: `55561`.
+   - Not connected to parsed expressions or resolved symbols; does not implement a general type representation, unification, inference, generics, traits, effects or diagnostics.
 
-The historical execution reports for these fixtures describe reference-machine and native execution. Such execution demonstrates that the particular fixture computations can run through those execution paths; it does **not** establish that the files implement the corresponding compiler subsystems, conform to the complete Edition 1 rules, or are semantically equivalent to the Rust implementation.
+5. **`mir.omni` — input-driven MIR generator**
+   - Reads real source bytes via `input_len`/`input_byte`, folds every byte into a hash, then emits statements and terminators (`emit_assign_binary`, `emit_assign_use`, `emit_return`, `emit_switch_int`, `encode_statement`, `encode_terminator`) derived from the hash so the result is a pure function of the input.
+   - Expected differential value: `1072913`.
+   - Does not lower parsed or typed source, define the production MIR data model, run MIR verification, or establish semantic preservation.
+
+The interpreter/native execution of these fixtures demonstrates that the particular fixture computations run identically through both execution paths; it does **not** establish that the files implement the corresponding compiler subsystems, conform to the complete Edition 1 rules, or are semantically equivalent to the Rust implementation.
+
+## 4. Known Gaps
+
+- **`read_file` native support is blocked.** `read_file_len(path: String)` / `read_file_byte(path: String, index: Int)` are interpreted correctly by the reference machine (`compiler/omni-machine/src/interpreter.rs`), but the native Cranelift backend lowers them to defaults (`-1` / `0`) because `TyKind::String` has no native ABI representation: `native_abi_type_from_ty` (`compiler/omni-codegen/src/lib.rs:86-108`) supports only Unit/Int/Bool/Byte/Char→I64, Float→F64, FnPtr→pointer, and rejects `String` and `Reference`. Implementing native `read_file` requires String ABI support (pointer + length) plus libc file access (`fopen`/`fread`/`fclose`), which is unbounded work outside this slice. Self-hosted components therefore cannot yet read arbitrary source from disk natively — only via the driver-passed `input_len`/`input_byte` builtins.
+
+## 5. Self-Hosting Qualification Status
+
+The bootstrap pipeline in §2 describes the end goal (Stage 0 Rust seed → Stage 1 Omni → Stage 2 self-built Omni → Stage 3 convergence). Current state:
+
+- **Stage 0 (Rust seed)**: complete and available as the permanent validation oracle and differential test harness (`omni-driver`, `omni-lex`, `omni-parse`, `omni-types`, `omni-mir`, `omni-verify`, `omni-machine`, `omni-codegen`).
+- **Stage 1 (Omni components)**: the five `.omni` fixtures above are input-driven and pass interpreter-vs-native differential agreement on their own source, but they are **not yet a composable compiler pipeline** and cannot compile arbitrary Omni source.
+- **Stage 2 (Self-built Omni compiler) / Stage 3 (convergence)**: not yet implemented. No self-build, DDC, stage comparison, deterministic artifact, provenance, or recovery infrastructure exists in the tree.
+
+Qualifying reproducible self-hosting requires an Omni-written compiler that can parse, type-check, lower, and emit executable output for Omni source, followed by self-build (Stage 1 compiles Stage 2), stage comparison, deterministic artifacts, provenance and recovery. None of that exists yet; it remains future work.
 
 ## 4. Verification & Conformance
 
