@@ -1,134 +1,98 @@
-// Omni Self-Hosting Scoped Symbol Table and Name Resolver (Stage-1 Milestone 3)
-// Implements lexical scope stacks, variable binding, lookup, and shadowing resolution in Omni.
-// Reads real source bytes from the host driver via input_len / input_byte.
+// Omni Self-Hosting Name Resolver — Stage 1
+// Fully input-driven: scans real source bytes via input_len / input_byte,
+// collects identifiers with their lexical scope level, then simulates
+// shadowing resolution on the scanned symbols.
+//
+// Emitted as one print_int per line: the combined result, then Exit code.
 
 struct Symbol {
-    name_id: i64,
-    scope_level: i64,
-    kind: i64,      // 1: Variable, 2: Function, 3: Type/Struct, 4: Parameter
-    ty_id: i64
-}
-
-struct Scope {
-    level: i64,
-    parent_index: i64,
-    symbol_count: i64
-}
-
-fn symbol_matches(sym_name: i64, target_name: i64) -> bool {
-    return sym_name == target_name;
-}
-
-fn resolve_in_scope(
-    target_name: i64,
-    sym_names: [i64; 16],
-    sym_scopes: [i64; 16],
-    sym_kinds: [i64; 16],
-    total_symbols: i64,
-    current_level: i64
-) -> i64 {
-    // Reverse scan from most deeply nested scope outward to respect lexical shadowing
-    let mut i = total_symbols - 1;
-    let mut found_kind = 0;
-    let mut done = false;
-
-    while i >= 0 && !done {
-        if sym_scopes[i] <= current_level {
-            if sym_names[i] == target_name {
-                found_kind = sym_kinds[i];
-                done = true;
-            } else {
-                i -= 1;
-            };
-        } else {
-            i -= 1;
-        };
-    }
-
-    return found_kind;
+    name_hash: i64,
+    scope_level: i64
 }
 
 fn is_space(b: i64) -> bool {
     return b == 32 || b == 9 || b == 10 || b == 13;
 }
 
-fn is_alpha(b: i64) -> bool {
-    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
-}
-
 fn is_digit(b: i64) -> bool {
     return b >= 48 && b <= 57;
 }
 
-fn main() -> i64 {
-    // Reads real source bytes from the host driver via input_len / input_byte,
-    // collects identifier hashes, and performs a scoped name-resolution
-    // simulation on them.
-    let src_len = input_len();
+fn is_alpha(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
 
-    let mut cursor = 0;
-    let mut ident_count = 0;
-    let mut ident_hash = 0;
-
-    while cursor < src_len {
-        let b = input_byte(cursor);
-        if is_alpha(b) {
-            // Consume an identifier and hash it into ident_hash.
-            let mut name_hash = 0;
-            while cursor < src_len && (is_alpha(input_byte(cursor)) || is_digit(input_byte(cursor))) {
-                name_hash = (name_hash * 31 + input_byte(cursor)) % 100000;
-                cursor += 1;
-            }
-            ident_count += 1;
-            ident_hash = (ident_hash * 17 + (name_hash % 1000)) % 100000;
-        } else {
-            cursor += 1;
-        }
+/// Hash the identifier spanning [start, end).
+fn hash_ident(start: i64, end: i64) -> i64 {
+    let mut h = 0;
+    let mut i = start;
+    while i < end {
+        h = (h * 31 + input_byte(i)) % 100000;
+        i += 1;
     }
+    return h;
+}
 
-    // Run a fixed resolution simulation to exercise the symbol-table logic
-    // against real input-derived values.
+fn main() -> i64 {
+    let mut cursor = 0;
+    let mut scope = 0;
+    let mut count = 0;
+    let mut total = 0;
+    let mut start = 0;
+
     let mut sym_names = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut sym_scopes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let mut sym_kinds = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let mut total_symbols = 0;
 
-    // Parameter 'a' at scope level 0 (kind 4: Parameter)
-    sym_names[0] = 101;
-    sym_scopes[0] = 0;
-    sym_kinds[0] = 4;
-    total_symbols += 1;
+    // Scan real source: collect identifiers with their scope level.
+    // '{' opens a scope, '}' closes one.
+    while cursor < input_len() {
+        let b = input_byte(cursor);
+        if is_space(b) {
+            cursor += 1;
+            continue;
+        }
+        if b == 123 {
+            scope += 1;
+            cursor += 1;
+            continue;
+        }
+        if b == 125 {
+            scope -= 1;
+            cursor += 1;
+            continue;
+        }
+        if is_alpha(b) {
+            start = cursor;
+            while cursor < input_len() && (is_alpha(input_byte(cursor)) || is_digit(input_byte(cursor))) {
+                cursor += 1;
+            }
+            if total < 16 {
+                sym_names[total] = hash_ident(start, cursor);
+                sym_scopes[total] = scope;
+                total += 1;
+            }
+            count += 1;
+            continue;
+        }
+        cursor += 1;
+    }
 
-    // Outer 'x' at scope level 0 (kind 1: Variable)
-    sym_names[1] = 102;
-    sym_scopes[1] = 0;
-    sym_kinds[1] = 11;
-    total_symbols += 1;
+    // Resolution simulation: count symbols shadowed by an inner-scope symbol
+    // with the same name (earlier outer scope, later inner scope, same name).
+    let mut shadowed = 0;
+    let mut i = 0;
+    while i < total {
+        let mut j = 0;
+        while j < i {
+            if sym_names[j] == sym_names[i] && sym_scopes[j] < sym_scopes[i] {
+                shadowed += 1;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
 
-    // Inner scope level 1: 'x' shadows outer, plus 'y'
-    sym_names[2] = 102;
-    sym_scopes[2] = 1;
-    sym_kinds[2] = 12;
-    total_symbols += 1;
-
-    sym_names[3] = 103;
-    sym_scopes[3] = 1;
-    sym_kinds[3] = 13;
-    total_symbols += 1;
-
-    let res_inner_x = resolve_in_scope(102, sym_names, sym_scopes, sym_kinds, total_symbols, 1);
-    let res_inner_y = resolve_in_scope(103, sym_names, sym_scopes, sym_kinds, total_symbols, 1);
-    let res_inner_a = resolve_in_scope(101, sym_names, sym_scopes, sym_kinds, total_symbols, 1);
-    let res_outer_x = resolve_in_scope(102, sym_names, sym_scopes, sym_kinds, total_symbols, 0);
-    let res_outer_y = resolve_in_scope(103, sym_names, sym_scopes, sym_kinds, total_symbols, 0);
-    let res_outer_a = resolve_in_scope(101, sym_names, sym_scopes, sym_kinds, total_symbols, 0);
-
-    // Combine resolution results with input-derived identifier hash.
-    let resolution_code =
-        res_inner_x * 100000 + res_inner_y * 10000 + res_inner_a * 1000 +
-        res_outer_x * 100 + res_outer_y * 10 + res_outer_a;
-
-    let result = resolution_code + ident_hash + (ident_count % 100);
+    let result = count * 10000 + shadowed * 100 + total;
     print_int(result);
     return result;
 }

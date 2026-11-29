@@ -530,7 +530,7 @@ fn test_self_host_lexer_emits_identical_token_streams() {
 
 #[test]
 fn test_native_names_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("names", 1376885);
+    assert_self_host_component_agrees("names", 2550016);
 }
 
 #[test]
