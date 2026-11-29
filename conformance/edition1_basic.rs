@@ -2,8 +2,10 @@
 //!
 //! The test target is registered by compiler/omni-driver/Cargo.toml and runs
 //! against Cargo's actual omni-driver binary. These cases validate the
-//! reference-machine path and native object emission. They do not claim that
-//! native objects have been linked into standalone executables.
+//! reference-machine path and native object emission, and additionally link
+//! and execute each native object to confirm interpreter/native agreement.
+//! They do not claim that native objects have been linked into standalone
+//! executables beyond this conformance harness.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -99,6 +101,45 @@ fn compile_native_object(source: &str) -> (u64, u64) {
     (object_size, sidecar_size)
 }
 
+/// Compile `source` natively, link with `cc`, run the executable, and return
+/// its integer exit status. This exercises the full native pipeline (Cranelift
+/// codegen -> object -> linker -> process) rather than object emission alone.
+fn run_native(source: &str) -> i64 {
+    let temp = TempTestDir::new("native-run");
+    let source_path = temp.source("case.omni", source);
+    let object_path = temp.path().join("case.obj");
+    let executable_path = temp.path().join("case.exe");
+
+    let emit = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object_path)
+        .arg(&source_path)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("execute omni-driver native object emission");
+    assert!(
+        emit.status.success(),
+        "native object emission failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&emit.stdout),
+        String::from_utf8_lossy(&emit.stderr)
+    );
+
+    let link_status = Command::new("cc")
+        .arg(&object_path)
+        .arg("-o")
+        .arg(&executable_path)
+        .status()
+        .expect("system C linker is required for native conformance execution");
+    assert!(link_status.success(), "native conformance link failed");
+
+    let run = Command::new(&executable_path)
+        .output()
+        .expect("linked native conformance executable must run");
+    let code = run.status.code().expect("native executable must produce an exit code");
+    i64::from(code)
+}
+
 #[test]
 fn test_basic_integer_arithmetic() {
     let source = r#"
@@ -108,6 +149,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 42);
+    assert_eq!(run_native(source), 42);
 }
 
 #[test]
@@ -121,6 +163,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
 }
 
 #[test]
@@ -134,6 +177,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
 }
 
 #[test]
@@ -148,6 +192,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 5);
+    assert_eq!(run_native(source), 5);
 }
 
 #[test]
@@ -162,6 +207,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 10);
+    assert_eq!(run_native(source), 10);
 }
 
 #[test]
@@ -177,6 +223,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
 }
 
 #[test]
@@ -193,6 +240,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 99);
+    assert_eq!(run_native(source), 99);
 }
 
 #[test]
@@ -209,6 +257,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 7);
+    assert_eq!(run_native(source), 7);
 }
 
 #[test]
@@ -223,6 +272,7 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), 42);
+    assert_eq!(run_native(source), 42);
 }
 
 #[test]
@@ -234,6 +284,7 @@ fn main() -> i64 {
 "#;
     let (object_size, provenance_size) = compile_native_object(source);
     assert!(object_size > 0 && provenance_size > 0);
+    assert_eq!(run_native(source), 42);
 }
 
 #[test]
@@ -250,4 +301,5 @@ fn main() -> i64 {
 "#;
     let (object_size, provenance_size) = compile_native_object(source);
     assert!(object_size > 0 && provenance_size > 0);
+    assert_eq!(run_native(source), 1);
 }
