@@ -267,6 +267,21 @@ impl<'a> FnMirBuilder<'a> {
             .ok_or_else(|| format!("MIR lowering error: local {:?} has no type", local))
     }
 
+    /// True only for types whose values may be copied rather than moved.
+    ///
+    /// Conservative by design: only plain scalar types and `Unit` are
+    /// copyable. Structs, enums, tuples, arrays, references, functions,
+    /// function pointers, trait objects, `String` and unresolved generics are
+    /// move-only. Treating an uncertain type as move-only is sound — it can at
+    /// worst cause a spurious use-after-move rejection, never silently copy a
+    /// moved value.
+    fn is_copy_ty(&self, ty: Ty) -> bool {
+        matches!(
+            self.tcx.get(ty),
+            TyKind::Int | TyKind::Float | TyKind::Bool | TyKind::Char | TyKind::Byte | TyKind::Unit
+        )
+    }
+
     /// Resolves the type of a projected place by walking the projection chain
     /// against the type of the local it starts from.
     ///
@@ -463,6 +478,22 @@ impl<'a> FnMirBuilder<'a> {
         operand: crate::ir::Operand,
         ty: Ty,
     ) -> Result<Vec<(String, crate::ir::Local)>, String> {
+        // A `let` binding transfers ownership of its initializer into the new
+        // binding: move-only values (structs, enums, aggregates, references)
+        // are consumed rather than copied, so a later use of the source is
+        // rejected as use-after-move. Copyable scalars and Unit may be copied
+        // freely. Reads elsewhere (field projections `p.x`, call arguments,
+        // index reads `a[i]`) lower as place reads and do not consume the
+        // source; only value-position `let` bindings move.
+        let operand = if self.is_copy_ty(ty) {
+            operand
+        } else {
+            match operand {
+                crate::ir::Operand::Move(place) => crate::ir::Operand::Move(place),
+                crate::ir::Operand::Copy(place) => crate::ir::Operand::Move(place),
+                other => other,
+            }
+        };
         match pattern {
             omni_types::ast::Pattern::Binding(name) => {
                 let block = self.current_block.ok_or_else(|| "MIR lowering error: let pattern has no live block".to_string())?;

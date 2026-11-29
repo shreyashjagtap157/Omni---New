@@ -1,5 +1,6 @@
 // Omni Self-Hosting Lexer Module
 // Implements tokenization of Omni language source in Omni itself.
+// Reads real source bytes from the host driver via input_len / input_byte.
 
 struct Token {
     kind: i64,
@@ -50,56 +51,49 @@ fn is_alpha(b: i64) -> bool {
 }
 
 fn main() -> i64 {
-    // Test input string: "fn add(a: i64, b: i64) -> i64 { return a + b; }"
-    let src = [
-        102, 110, 32, 97, 100, 100, 40, 97, 58, 32, 105, 54, 52, 44, 32, 
-        98, 58, 32, 105, 54, 52, 41, 32, 45, 62, 32, 105, 54, 52, 32, 
-        123, 32, 114, 101, 116, 117, 114, 110, 32, 97, 32, 43, 32, 98, 59, 32, 125
-    ];
-    let src_len = 47;
+    // Reads real source bytes from the host driver via input_len / input_byte.
+    let src_len = input_len();
 
     let mut cursor = 0;
     let mut token_count = 0;
     let mut hash_accumulator = 0;
 
     while cursor < src_len {
-        let b = src[cursor];
+        let b = input_byte(cursor);
         if is_space(b) {
             cursor += 1;
         } else {
             if is_alpha(b) {
                 let start = cursor;
-                let mut h = 0;
-                while cursor < src_len && (is_alpha(src[cursor]) || is_digit(src[cursor])) {
-                    h = h * 31 + src[cursor];
+                while cursor < src_len && (is_alpha(input_byte(cursor)) || is_digit(input_byte(cursor))) {
                     cursor += 1;
                 }
                 let span_len = cursor - start;
                 let mut kind = 1;
 
                 // Keyword checks
-                if span_len == 2 && src[start] == 102 && src[start + 1] == 110 {
+                if span_len == 2 && input_byte(start) == 102 && input_byte(start + 1) == 110 {
                     kind = 3; // "fn"
                 } else {
-                    if span_len == 3 && src[start] == 108 && src[start + 1] == 101 && src[start + 2] == 116 {
+                    if span_len == 3 && input_byte(start) == 108 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 {
                         kind = 4; // "let"
                     } else {
-                        if span_len == 3 && src[start] == 109 && src[start + 1] == 117 && src[start + 2] == 116 {
+                        if span_len == 3 && input_byte(start) == 109 && input_byte(start + 1) == 117 && input_byte(start + 2) == 116 {
                             kind = 5; // "mut"
                         } else {
-                            if span_len == 6 && src[start] == 115 && src[start + 1] == 116 && src[start + 2] == 114 && src[start + 3] == 117 && src[start + 4] == 99 && src[start + 5] == 116 {
+                            if span_len == 6 && input_byte(start) == 115 && input_byte(start + 1) == 116 && input_byte(start + 2) == 114 && input_byte(start + 3) == 117 && input_byte(start + 4) == 99 && input_byte(start + 5) == 116 {
                                 kind = 6; // "struct"
                             } else {
-                                if span_len == 6 && src[start] == 114 && src[start + 1] == 101 && src[start + 2] == 116 && src[start + 3] == 117 && src[start + 4] == 114 && src[start + 5] == 110 {
+                                if span_len == 6 && input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 && input_byte(start + 3) == 117 && input_byte(start + 4) == 114 && input_byte(start + 5) == 110 {
                                     kind = 7; // "return"
                                 } else {
-                                    if span_len == 2 && src[start] == 105 && src[start + 1] == 102 {
+                                    if span_len == 2 && input_byte(start) == 105 && input_byte(start + 1) == 102 {
                                         kind = 8; // "if"
                                     } else {
-                                        if span_len == 4 && src[start] == 101 && src[start + 1] == 108 && src[start + 2] == 115 && src[start + 3] == 101 {
+                                        if span_len == 4 && input_byte(start) == 101 && input_byte(start + 1) == 108 && input_byte(start + 2) == 115 && input_byte(start + 3) == 101 {
                                             kind = 9; // "else"
                                         } else {
-                                            if span_len == 5 && src[start] == 119 && src[start + 1] == 104 && src[start + 2] == 105 && src[start + 3] == 108 && src[start + 4] == 101 {
+                                            if span_len == 5 && input_byte(start) == 119 && input_byte(start + 1) == 104 && input_byte(start + 2) == 105 && input_byte(start + 3) == 108 && input_byte(start + 4) == 101 {
                                                 kind = 10; // "while"
                                             } else {
                                                 kind = 1; // generic ident
@@ -115,9 +109,7 @@ fn main() -> i64 {
                 hash_accumulator = (hash_accumulator * 17 + kind) % 100000;
             } else {
                 if is_digit(b) {
-                    let mut val = 0;
-                    while cursor < src_len && is_digit(src[cursor]) {
-                        val = val * 10 + (src[cursor] - 48);
+                    while cursor < src_len && is_digit(input_byte(cursor)) {
                         cursor += 1;
                     }
                     token_count += 1;
@@ -129,7 +121,7 @@ fn main() -> i64 {
                         cursor += 1;
                     } else {
                         if b == 45 {
-                            if cursor + 1 < src_len && src[cursor + 1] == 62 {
+                            if cursor + 1 < src_len && input_byte(cursor + 1) == 62 {
                                 kind = 19; // "->"
                                 cursor += 2;
                             } else {
@@ -146,7 +138,7 @@ fn main() -> i64 {
                                     cursor += 1;
                                 } else {
                                     if b == 61 {
-                                        if cursor + 1 < src_len && src[cursor + 1] == 61 {
+                                        if cursor + 1 < src_len && input_byte(cursor + 1) == 61 {
                                             kind = 16; // "=="
                                             cursor += 2;
                                         } else {
@@ -215,5 +207,7 @@ fn main() -> i64 {
     }
 
     // Return combination of token_count and accumulated token hash
-    return token_count * 10000 + (hash_accumulator % 10000);
+    let result = token_count * 10000 + (hash_accumulator % 10000);
+    print_int(result);
+    return result;
 }

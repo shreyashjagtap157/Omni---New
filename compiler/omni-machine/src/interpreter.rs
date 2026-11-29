@@ -8,6 +8,8 @@ use omni_mir::ir::*;
 use omni_mir::Ty;
 use omni_mir::{CapabilityContext, Effect, EffectRow};
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 
 /// The main abstract machine interpreter that executes MIR programs.
@@ -30,6 +32,10 @@ pub struct Interpreter {
     call_stack: Vec<CallFrame>,
     /// Error diagnostics
     diagnostics: Vec<Diagnostic>,
+    /// Source bytes fed from the host driver for input-driven self-host components.
+    /// Populated by `set_source_bytes` before execution; read by the `input_byte`
+    /// and `input_len` interpreter builtins.
+    source_bytes: Vec<u8>,
 }
 
 /// A value in the abstract machine
@@ -216,7 +222,13 @@ impl Interpreter {
             capabilities: CapabilityContext::new(),
             call_stack: Vec::new(),
             diagnostics: Vec::new(),
+            source_bytes: Vec::new(),
         }
+    }
+
+    /// Set the source bytes available to the `input_byte` / `input_len` builtins.
+    pub fn set_source_bytes(&mut self, bytes: Vec<u8>) {
+        self.source_bytes = bytes;
     }
 
     /// Create a new empty interpreter
@@ -1575,6 +1587,127 @@ impl Interpreter {
                             Err(ExecutionError::InvalidFunctionCall {
                                 function: name.clone(),
                                 message: "dealloc requires exactly 1 argument (alloc_id)"
+                                    .to_string(),
+                            })
+                        }
+                    }
+                    "input_len" => {
+                        // Returns the number of source bytes available to the
+                        // running program. No arguments, pure effect.
+                        if args.is_empty() {
+                            Ok(Value::Int(self.source_bytes.len() as i64))
+                        } else {
+                            Err(ExecutionError::InvalidFunctionCall {
+                                function: name.clone(),
+                                message: "input_len takes no arguments".to_string(),
+                            })
+                        }
+                    }
+                    "input_byte" => {
+                        // Returns the byte at the given source index as an i64,
+                        // or 0 when the index is out of bounds. Pure effect.
+                        if args.len() == 1 {
+                            if let Value::Int(idx) = &args[0] {
+                                let Ok(idx) = usize::try_from(*idx) else {
+                                    return Err(ExecutionError::InvalidFunctionCall {
+                                        function: name.clone(),
+                                        message: "input_byte index must be a non-negative integer"
+                                            .to_string(),
+                                    });
+                                };
+                                let byte = self.source_bytes.get(idx).copied().unwrap_or(0);
+                                Ok(Value::Int(i64::from(byte)))
+                            } else {
+                                Err(ExecutionError::InvalidFunctionCall {
+                                    function: name.clone(),
+                                    message: "input_byte requires an integer index".to_string(),
+                                })
+                            }
+                        } else {
+                            Err(ExecutionError::InvalidFunctionCall {
+                                function: name.clone(),
+                                message: "input_byte requires exactly 1 argument (index)"
+                                    .to_string(),
+                            })
+                        }
+                    }
+                    "read_file_len" => {
+                        // Returns the number of bytes in the file at `path`,
+                        // or -1 if the file cannot be read. Pure effect.
+                        if args.len() == 1 {
+                            if let Value::String(path) = &args[0] {
+                                match fs::metadata(Path::new(path)) {
+                                    Ok(metadata) => Ok(Value::Int(metadata.len() as i64)),
+                                    Err(_) => Ok(Value::Int(-1)),
+                                }
+                            } else {
+                                Err(ExecutionError::InvalidFunctionCall {
+                                    function: name.clone(),
+                                    message: "read_file_len requires a string path".to_string(),
+                                })
+                            }
+                        } else {
+                            Err(ExecutionError::InvalidFunctionCall {
+                                function: name.clone(),
+                                message: "read_file_len requires exactly 1 argument (path)"
+                                    .to_string(),
+                            })
+                        }
+                    }
+                    "read_file_byte" => {
+                        // Returns the byte at the given index in the file at `path`,
+                        // or 0 if the file cannot be read or the index is out of bounds.
+                        // Pure effect.
+                        if args.len() == 2 {
+                            if let (Value::String(path), Value::Int(idx)) = (&args[0], &args[1]) {
+                                let Ok(idx) = usize::try_from(*idx) else {
+                                    return Err(ExecutionError::InvalidFunctionCall {
+                                        function: name.clone(),
+                                        message:
+                                            "read_file_byte index must be a non-negative integer"
+                                                .to_string(),
+                                    });
+                                };
+                                match fs::read(Path::new(path)) {
+                                    Ok(bytes) => Ok(Value::Int(i64::from(
+                                        bytes.get(idx).copied().unwrap_or(0),
+                                    ))),
+                                    Err(_) => Ok(Value::Int(0)),
+                                }
+                            } else {
+                                Err(ExecutionError::InvalidFunctionCall {
+                                    function: name.clone(),
+                                    message:
+                                        "read_file_byte requires a string path and an integer index"
+                                            .to_string(),
+                                })
+                            }
+                        } else {
+                            Err(ExecutionError::InvalidFunctionCall {
+                                function: name.clone(),
+                                message:
+                                    "read_file_byte requires exactly 2 arguments (path, index)"
+                                        .to_string(),
+                            })
+                        }
+                    }
+                    "print_int" => {
+                        // Print an integer value to stdout, followed by a newline.
+                        // Pure effect (host I/O but no source-level effect row).
+                        if args.len() == 1 {
+                            if let Value::Int(value) = &args[0] {
+                                println!("{}", value);
+                                Ok(Value::Int(*value))
+                            } else {
+                                Err(ExecutionError::InvalidFunctionCall {
+                                    function: name.clone(),
+                                    message: "print_int requires an integer value".to_string(),
+                                })
+                            }
+                        } else {
+                            Err(ExecutionError::InvalidFunctionCall {
+                                function: name.clone(),
+                                message: "print_int requires exactly 1 argument (value)"
                                     .to_string(),
                             })
                         }

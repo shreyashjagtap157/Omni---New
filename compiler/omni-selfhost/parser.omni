@@ -1,5 +1,6 @@
 // Omni Self-Hosting Recursive Descent Parser (Stage-1 Milestone 2)
 // Implements token consumption, expression trees, statements, and AST construction in Omni.
+// Reads real source bytes from the host driver via input_len / input_byte.
 
 struct Token {
     kind: i64,
@@ -29,6 +30,18 @@ struct ASTNode {
 // 12: IfStmt
 // 13: BlockStmt
 
+fn is_space(b: i64) -> bool {
+    return b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+fn is_digit(b: i64) -> bool {
+    return b >= 48 && b <= 57;
+}
+
+fn is_alpha(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
 fn parse_primary(kind: i64, val: i64) -> i64 {
     return kind * 1000 + val;
 }
@@ -57,43 +70,98 @@ fn parse_if_statement(cond_expr: i64, then_stmt: i64, else_stmt: i64) -> i64 {
 }
 
 fn main() -> i64 {
-    // Simulate parsing the AST of:
-    // fn compute(x: i64) -> i64 {
-    //     let mut sum = 0;
-    //     let step = 1;
-    //     sum = sum + x;
-    //     return sum;
-    // }
-    
-    // 1. Signature: 1 param (x: i64, id 1), return i64 (64)
-    let sig = parse_function_signature(1, 64);
-    
-    // 2. Statement 1: let mut sum = 0; (ident 2, init 0)
-    let zero_lit = parse_primary(6, 0);
-    let stmt1 = parse_let_statement(2, zero_lit);
-    
-    // 3. Statement 2: let step = 1; (ident 3, init 1)
-    let one_lit = parse_primary(6, 1);
-    let stmt2 = parse_let_statement(3, one_lit);
-    
-    // 4. Expression: sum + x; (ident 2 + ident 1)
-    let sum_ident = parse_primary(7, 2);
-    let x_ident = parse_primary(7, 1);
-    let add_expr = parse_binary_expr(sum_ident, 4, x_ident); // op 4 (Plus)
-    
-    // 5. Statement 3: while condition & block
-    let cond = parse_binary_expr(x_ident, 4, zero_lit);
-    let while_stmt = parse_while_statement(cond, add_expr);
-    
-    // 6. Statement 4: return sum;
-    let ret_stmt = 3 * 1000000 + sum_ident;
-    
-    // 7. Combine AST into composite verification hash
-    let mut ast_hash = 1 * 10000000 + sig * 10000;
-    ast_hash += stmt1 % 10000;
-    ast_hash += stmt2 % 10000;
-    ast_hash += while_stmt % 10000;
-    ast_hash += ret_stmt % 10000;
-    
-    return ast_hash;
+    // Reads real source bytes from the host driver via input_len / input_byte,
+    // tokenizes them, and returns a deterministic token-count/hash result.
+    let src_len = input_len();
+
+    let mut cursor = 0;
+    let mut token_count = 0;
+    let mut hash_accumulator = 0;
+
+    while cursor < src_len {
+        let b = input_byte(cursor);
+        if is_space(b) {
+            cursor += 1;
+        } else {
+            if is_alpha(b) {
+                while cursor < src_len && (is_alpha(input_byte(cursor)) || is_digit(input_byte(cursor))) {
+                    cursor += 1;
+                }
+                token_count += 1;
+                hash_accumulator = (hash_accumulator * 17 + 1) % 100000;
+            } else if is_digit(b) {
+                while cursor < src_len && is_digit(input_byte(cursor)) {
+                    cursor += 1;
+                }
+                token_count += 1;
+                hash_accumulator = (hash_accumulator * 17 + 2) % 100000;
+            } else {
+                let mut kind = 0;
+                if b == 43 {
+                    kind = 11; // '+'
+                    cursor += 1;
+                } else if b == 45 {
+                    if cursor + 1 < src_len && input_byte(cursor + 1) == 62 {
+                        kind = 19; // "->"
+                        cursor += 2;
+                    } else {
+                        kind = 12; // '-'
+                        cursor += 1;
+                    }
+                } else if b == 42 {
+                    kind = 13; // '*'
+                    cursor += 1;
+                } else if b == 47 {
+                    kind = 14; // '/'
+                    cursor += 1;
+                } else if b == 61 {
+                    if cursor + 1 < src_len && input_byte(cursor + 1) == 61 {
+                        kind = 16; // "=="
+                        cursor += 2;
+                    } else {
+                        kind = 15; // '='
+                        cursor += 1;
+                    }
+                } else if b == 59 {
+                    kind = 17; // ';'
+                    cursor += 1;
+                } else if b == 58 {
+                    kind = 18; // ':'
+                    cursor += 1;
+                } else if b == 40 {
+                    kind = 20; // '('
+                    cursor += 1;
+                } else if b == 41 {
+                    kind = 21; // ')'
+                    cursor += 1;
+                } else if b == 123 {
+                    kind = 22; // '{'
+                    cursor += 1;
+                } else if b == 125 {
+                    kind = 23; // '}'
+                    cursor += 1;
+                } else if b == 91 {
+                    kind = 24; // '['
+                    cursor += 1;
+                } else if b == 93 {
+                    kind = 25; // ']'
+                    cursor += 1;
+                } else if b == 44 {
+                    kind = 26; // ','
+                    cursor += 1;
+                } else {
+                    cursor += 1;
+                }
+                if kind > 0 {
+                    token_count += 1;
+                    hash_accumulator = (hash_accumulator * 17 + kind) % 100000;
+                }
+            }
+        }
+    }
+
+    // Return combination of token_count and accumulated token hash
+    let result = token_count * 10000 + (hash_accumulator % 10000);
+    print_int(result);
+    return result;
 }
