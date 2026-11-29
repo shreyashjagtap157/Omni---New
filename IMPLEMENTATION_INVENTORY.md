@@ -1,9 +1,9 @@
 # Omni Implementation Inventory
 
 
-> **Gate inventory reconciliation — 2026-11-23:** The fixed first-stage denominator is 26 unique requirements. The current evidence-backed inventory is **23 Verified / 1 Partial / 1 Accepted / 1 Blocked**. COMP-017 is excluded as a duplicate of COMP-011's full indirect-call emission scope; COMP-018 is excluded because no such requirement is registered. Neither exclusion is counted toward the 26 mandatory requirements.
+> **Gate inventory reconciliation — 2026-11-29:** The fixed first-stage denominator is 26 unique requirements. The current evidence-backed inventory is **23 Verified / 1 Partial / 1 Accepted / 1 Blocked**. COMP-017 is excluded as a duplicate of COMP-011's full indirect-call emission scope; COMP-018 is excluded because no such requirement is registered. Neither exclusion is counted toward the 26 mandatory requirements.
 >
-> **COMP-019 is Partial:** `compiler/omni-pkg/src/main.rs` and `compiler/omni-build/src/main.rs` remain placeholder entry points. Their successful compilation only proves that the placeholder crates compile; it does not prove package management, dependency resolution, build orchestration or artifact management. The inventory therefore does not claim COMP-019 as Verified.
+> **COMP-019 is Partial (build half done, package half pending):** `compiler/omni-build/src/main.rs` now implements compilation orchestration (native object emission via `omni-driver --native`, C linker invocation, optional execution) with end-to-end tests (`build_arithmetic_end_to_end_runs_and_returns_result`) plus input-validation tests (`parse_args_rejects_missing_source_file`, `parse_args_rejects_non_omni_extension`, `discover_driver_respects_env_override`). `compiler/omni-pkg/src/main.rs` remains a TODO placeholder, so package management / dependency resolution is still unimplemented; COMP-019 stays Partial until omni-pkg is implemented with acceptance evidence.
 
 ## Status Tracking for Mandatory Inventory Items
 
