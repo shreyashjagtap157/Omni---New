@@ -358,56 +358,55 @@ fn test_input_driven_parser_reads_real_source_bytes() {
     );
 }
 
-#[test]
-fn test_native_lexer_agrees_with_interpreter_on_real_source() {
-    // Stage comparison: the self-hosted lexer must produce identical stdout
-    // under the reference machine and the native (Cranelift) backend when fed
-    // its own source bytes. This exercises print_int / input_len / input_byte
-    // builtins on both pipelines end to end.
-    //
-    // The differential point is the value printed by `print_int`, not the raw
-    // stdout bytes or the process exit status: the interpreter driver echoes an
-    // `Exit code:` line on stdout and exits 0, while the native binary passes
-    // `main()`'s return value to the OS as a C exit status (truncated mod 256),
-    // so the native process exits non-zero even though it printed the same value.
+/// Run one self-hosted compiler component under both the reference machine
+/// and the native (Cranelift) backend, comparing the integer each prints via
+/// `print_int`.
+///
+/// The differential point is the `print_int` value, not raw stdout or the
+/// process exit status: the interpreter driver echoes an `Exit code:` line on
+/// stdout and exits 0, while the native binary passes `main()`'s return value
+/// to the OS as a C exit status (truncated mod 256), so the native process
+/// exits non-zero even though it printed the same value.
+fn assert_self_host_component_agrees(component: &str, expected_interpreter_value: i64) {
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let source =
+        workspace_root.join("compiler").join("omni-selfhost").join(format!("{component}.omni"));
 
     // Interpreter (reference) output.
     let interp_output = Command::new(DRIVER)
-        .arg(&lexer)
+        .arg(&source)
         .current_dir(&workspace_root)
         .output()
         .expect("Cargo-provided omni-driver executable must be launchable");
     assert!(
         interp_output.status.success(),
-        "interpreter lexer must succeed: stdout={} stderr={}",
+        "interpreter {component} must succeed: stdout={} stderr={}",
         String::from_utf8_lossy(&interp_output.stdout),
         String::from_utf8_lossy(&interp_output.stderr)
     );
     let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
     let interp_value = extract_printed_int(&interp_stdout);
     assert_eq!(
-        interp_value, 12850853,
-        "interpreter lexer must print 12850853 via print_int, got stdout: {interp_stdout}"
+        interp_value, expected_interpreter_value,
+        "interpreter {component} must print {expected_interpreter_value} via print_int, got stdout: {interp_stdout}"
     );
 
-    let temp = TempTestDir::new("native_lexer_differential");
+    let temp = TempTestDir::new(component);
 
     // Native output: compile, link with cc, run, capture stdout.
-    let object = temp.path().join("lexer.o");
-    let executable = temp.path().join("lexer");
+    let object = temp.path().join(format!("{component}.o"));
+    let executable = temp.path().join(component);
     let native_output = Command::new(DRIVER)
         .arg("--native")
         .arg("--output")
         .arg(&object)
-        .arg(&lexer)
+        .arg(&source)
         .current_dir(&workspace_root)
         .output()
         .expect("Cargo-provided omni-driver executable must be launchable");
     assert!(
         native_output.status.success(),
-        "native lexer compilation must succeed: stdout={} stderr={}",
+        "native {component} compilation must succeed: stdout={} stderr={}",
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
@@ -418,12 +417,13 @@ fn test_native_lexer_agrees_with_interpreter_on_real_source() {
         .arg(&executable)
         .status()
         .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native lexer link failed");
+    assert!(link_status.success(), "native {component} link failed");
 
-    let native_run = Command::new(&executable).output().expect("linked native lexer must run");
+    let native_run =
+        Command::new(&executable).output().expect("linked native {component} must run");
     assert!(
         native_run.status.code().is_some(),
-        "native lexer execution must produce a result: stdout={} stderr={}",
+        "native {component} execution must produce a result: stdout={} stderr={}",
         String::from_utf8_lossy(&native_run.stdout),
         String::from_utf8_lossy(&native_run.stderr)
     );
@@ -433,12 +433,12 @@ fn test_native_lexer_agrees_with_interpreter_on_real_source() {
     // Both pipelines must print the same integer result via print_int.
     assert_eq!(
         native_value, interp_value,
-        "interpreter and native lexer print_int output disagree:\ninterpreter: {interp_stdout}\nnative: {native_stdout}"
+        "interpreter and native {component} print_int output disagree:\ninterpreter: {interp_stdout}\nnative: {native_stdout}"
     );
     // Sanity: the printed value matches the hand-computed expected result.
     assert_eq!(
-        native_value, 12850853,
-        "lexer result must be 12850853, got native stdout: {native_stdout}"
+        native_value, expected_interpreter_value,
+        "{component} result must be {expected_interpreter_value}, got native stdout: {native_stdout}"
     );
 }
 
@@ -449,6 +449,31 @@ fn extract_printed_int(stdout: &str) -> i64 {
         .filter_map(|token| token.parse::<i64>().ok())
         .next()
         .expect("stdout must contain a printed integer")
+}
+
+#[test]
+fn test_native_lexer_agrees_with_interpreter_on_real_source() {
+    assert_self_host_component_agrees("lexer", 12850853);
+}
+
+#[test]
+fn test_native_names_agrees_with_interpreter_on_real_source() {
+    assert_self_host_component_agrees("names", 1376885);
+}
+
+#[test]
+fn test_native_parser_agrees_with_interpreter_on_real_source() {
+    assert_self_host_component_agrees("parser", 10032998);
+}
+
+#[test]
+fn test_native_types_agrees_with_interpreter_on_real_source() {
+    assert_self_host_component_agrees("types", 151346);
+}
+
+#[test]
+fn test_native_mir_agrees_with_interpreter_on_real_source() {
+    assert_self_host_component_agrees("mir", 12505645);
 }
 
 #[test]
