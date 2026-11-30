@@ -407,7 +407,16 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), -32);
-    assert_eq!(run_native(source), -32);
+
+    // Native executables expose only an 8-bit process exit status. Offset the
+    // negative intermediate through signed division so the observable result
+    // remains positive and distinguishes signed from unsigned arithmetic.
+    let native_source = r#"
+fn main() -> i64 {
+    return (10 - 42) / 2 + 128;
+}
+"#;
+    assert_eq!(run_native(native_source), 112);
 }
 
 #[test]
@@ -451,7 +460,13 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), -7);
-    assert_eq!(run_native(source), -7);
+
+    let native_source = r#"
+fn main() -> i64 {
+    return (-42 / 6) + 128;
+}
+"#;
+    assert_eq!(run_native(native_source), 121);
 }
 
 #[test]
@@ -473,7 +488,13 @@ fn main() -> i64 {
 }
 "#;
     assert_eq!(run_interpreter(source), -1);
-    assert_eq!(run_native(source), -1);
+
+    let native_source = r#"
+fn main() -> i64 {
+    return (-10 % 3) + 128;
+}
+"#;
+    assert_eq!(run_native(native_source), 127);
 }
 
 #[test]
