@@ -18,6 +18,9 @@
 //   29: <         30: <=          31: <<          32: >
 //   33: >=        34: >>          35: &           36: &&
 //   37: |         38: ||
+//
+// Comments and whitespace are trivia: scanned but not emitted as tokens.
+// String/char literal support is a known gap — tracked for Stage 1 completion.
 
 fn is_space(b: i64) -> bool {
     return b == 32 || b == 9 || b == 10 || b == 13;
@@ -70,6 +73,18 @@ fn keyword_kind(start: i64, span_len: i64) -> i64 {
     return 1; // generic ident
 }
 
+/// Skip a line comment (// ... to end of line). Returns position after the comment.
+fn skip_line_comment(cursor: i64) -> i64 {
+    while cursor < input_len() {
+        let b = input_byte(cursor);
+        if b == 10 || b == 13 {
+            return cursor;
+        }
+        cursor += 1;
+    }
+    return cursor;
+}
+
 fn main() -> i64 {
     let mut cursor = 0;
     let mut start = 0;
@@ -77,9 +92,15 @@ fn main() -> i64 {
     while cursor < input_len() {
         let b = input_byte(cursor);
 
-        // Whitespace / trivia.
+        // Whitespace: skip as trivia.
         if is_space(b) {
             cursor += 1;
+            continue;
+        }
+
+        // Line comment: // ... to end of line.
+        if b == 47 && cursor + 1 < input_len() && input_byte(cursor + 1) == 47 {
+            cursor = skip_line_comment(cursor + 2);
             continue;
         }
 
@@ -230,18 +251,18 @@ fn main() -> i64 {
         }
 
         // Single-character punctuation (each ends the iteration).
-        if b == 43 { print_int(11); print_int(start); print_int(1); cursor += 1; continue; } // '+'
-        if b == 42 { print_int(13); print_int(start); print_int(1); cursor += 1; continue; } // '*'
-        if b == 47 { print_int(14); print_int(start); print_int(1); cursor += 1; continue; } // '/'
-        if b == 59 { print_int(17); print_int(start); print_int(1); cursor += 1; continue; } // ';'
-        if b == 58 { print_int(18); print_int(start); print_int(1); cursor += 1; continue; } // ':'
-        if b == 40 { print_int(20); print_int(start); print_int(1); cursor += 1; continue; } // '('
-        if b == 41 { print_int(21); print_int(start); print_int(1); cursor += 1; continue; } // ')'
-        if b == 123 { print_int(22); print_int(start); print_int(1); cursor += 1; continue; } // '{'
-        if b == 125 { print_int(23); print_int(start); print_int(1); cursor += 1; continue; } // '}'
-        if b == 91 { print_int(24); print_int(start); print_int(1); cursor += 1; continue; } // '['
-        if b == 93 { print_int(25); print_int(start); print_int(1); cursor += 1; continue; } // ']'
-        if b == 44 { print_int(26); print_int(start); print_int(1); cursor += 1; continue; } // ','
+        if b == 43 { print_int(11); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 42 { print_int(13); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 47 { print_int(14); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 59 { print_int(17); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 58 { print_int(18); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 40 { print_int(20); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 41 { print_int(21); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 123 { print_int(22); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 125 { print_int(23); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 91 { print_int(24); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 93 { print_int(25); print_int(start); print_int(1); cursor += 1; continue; }
+        if b == 44 { print_int(26); print_int(start); print_int(1); cursor += 1; continue; }
 
         // Unrecognized byte: skip deterministically.
         cursor += 1;

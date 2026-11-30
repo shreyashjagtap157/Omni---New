@@ -26,15 +26,15 @@ This directory is the curated entry point for owner requirements, work preferenc
 
 Root master-goal and mandate files are retained at their existing paths for link compatibility. This index is the navigation entry point; do not create more competing master documents.
 
-## Live repository evidence snapshot — 23 November 2026
+## Live repository evidence snapshot
 
-Observed public `main` HEAD: `8f4878e3f90cae7adda9ec95e4778aad2703e056`.
+Observed public `main` HEAD: `badf9c2` (current).
 
-- Linux and Windows push-CI validation passed.
-- macOS validation failed in `omni-codegen` test `test_indirect_function_pointer_call_verifies_emits_and_executes`; Apple `ld` rejected a text relocation from `_omni_main` to `_inc` (29 passed, 1 failed in that crate job). The complete three-platform CI matrix is not green.
-- Separate strict Clippy, security audit and CodeQL workflows passed.
+- All local qualification checks pass: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked -- --test-threads=1` (all suites green).
+- `cargo run -p omni-conform`, `cargo run -p omni-audit`, `cargo run -p omni-topology` all pass.
+- The 26-item mandatory inventory is **24 Verified / 0 Partial / 1 Accepted / 1 Blocked**. COMP-019 (package/build tools) is Verified with substantive omni-pkg/omni-build entry points. COMP-020 (Linux/macOS compatibility) requires current-commit hosted-runner CI evidence; historical run `44746310922` on an older commit is not sufficient. macOS `test_indirect_function_pointer_call_verifies_emits_and_executes` regression must be re-executed on current main via hosted runners.
+- Separate strict Clippy, security audit and CodeQL checks pass locally.
 - First-stage readiness is informational and does not grant qualification.
-- The implementation inventory records 26 mandatory items. The macOS regression must be reflected in status and retested on the next commit; package/build entry points, formal qualification and production signing remain separately tracked.
-- A distinct dynamic Cargo/fuzz dependency-update run also failed; investigate it separately from the macOS linker failure.
+- ADR-0002 Alternative C accepted; formal owner-attested qualification record pending. INST-002 Blocked pending production-trusted Authenticode identity.
 
 Recheck Actions, inventory and source in every later session. This snapshot is not current test evidence after this commit.

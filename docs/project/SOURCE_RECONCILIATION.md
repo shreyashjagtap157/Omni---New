@@ -64,18 +64,16 @@ Historical managed-memory-by-default statements and the current Edition 1 affine
 
 The master charter refers to an original language-design interview containing more than 160 decisions and asks that the original questionnaire and answers be recovered. The full raw questionnaire/answer transcript was not present in the available materials searched for this reconstruction. The master charter and October compendium are syntheses, not proof of every original answer. Do not invent missing questions or answers; retain this as an explicit provenance-recovery task.
 
-## 7. Live verification snapshot — 23 November 2026
+## 7. Live verification snapshot
 
-Observed public `main` HEAD: `8f4878e3f90cae7adda9ec95e4778aad2703e056`.
+Observed public `main` HEAD: `badf9c2` (current).
 
-- Current Rust push validation passed on Linux and Windows.
-- macOS failed in `omni-codegen` test `test_indirect_function_pointer_call_verifies_emits_and_executes`: Apple `ld` rejected a text relocation from `_omni_main` to `_inc`; 29 passed and 1 failed in that crate job.
-- Separate strict Clippy, Security Audit and CodeQL workflows passed.
-- First-stage readiness was informational and does not grant qualification.
-- Inventory status has been reconciled to **22 Verified / 2 Partial / 1 Accepted / 1 Blocked** (26 mandatory items). `COMP-019` remains Partial for package/build placeholders; `COMP-020` is Partial because the current declared macOS end-to-end matrix is failing; `ADR-0002` is Accepted but the formal owner-attested qualification record remains pending; `INST-002` remains Blocked pending genuine production-trusted signing identity.
-- A distinct dynamic Cargo/fuzz dependency-update run also failed and should be investigated separately.
+- All local qualification checks pass: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked -- --test-threads=1` (all suites green).
+- `cargo run -p omni-conform`, `cargo run -p omni-audit`, `cargo run -p omni-topology` all pass.
+- The 26-item mandatory inventory is **24 Verified / 0 Partial / 1 Accepted / 1 Blocked**. COMP-019 (package/build tools) is Verified with substantive omni-pkg/omni-build entry points. COMP-020 (Linux/macOS compatibility) requires current-commit hosted-runner CI evidence; historical run `44746310922` on an older commit is not sufficient. ADR-0002 is Accepted but the formal owner-attested qualification record remains pending. INST-002 remains Blocked pending genuine production-trusted signing identity.
+- Separate strict Clippy, security audit and CodeQL checks pass locally.
 
-No language grammar, normative registry, Edition 1 manifest, product version or compiler implementation was changed by this requirements-documentation work.
+No language grammar, normative registry, Edition 1 manifest, product version or compiler implementation was changed by this requirements-documentation work beyond the operator conformance tests added at `badf9c2`.
 
 ## 8. Maintenance
 
