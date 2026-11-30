@@ -48,6 +48,9 @@ struct BuiltinState {
     /// Embedded `"r\0"` mode string for `fopen` in `read_file_len` /
     /// `read_file_byte`, declared lazily on first use.
     mode_data: Option<DataId>,
+    /// Embedded path strings passed as string-literal arguments to
+    /// `read_file_len` / `read_file_byte`, keyed by the path string.
+    path_data: HashMap<String, DataId>,
 }
 
 impl BuiltinState {
@@ -58,6 +61,7 @@ impl BuiltinState {
             source_data: None,
             source_len,
             mode_data: None,
+            path_data: HashMap::new(),
         }
     }
 
@@ -102,6 +106,29 @@ impl BuiltinState {
             .map_err(|e| format!("Builtin data declaration error: {e}"))?;
         self.mode_data = Some(data);
         Ok(data)
+    }
+
+    /// Lazily declare the embedded path string (with null terminator) used by
+    /// `read_file_len` / `read_file_byte` when the path is passed as a string
+    /// literal. Declared only on first use per distinct path.
+    fn ensure_path_data(
+        &mut self,
+        module: &mut ObjectModule,
+        path: &str,
+    ) -> Result<DataId, String> {
+        if let Some(data) = self.path_data.get(path) {
+            return Ok(*data);
+        }
+        let data_id = module
+            .declare_data(
+                &format!("__omni_path_{}", path.replace(|c: char| !c.is_alphanumeric(), "_")),
+                Linkage::Local,
+                false,
+                false,
+            )
+            .map_err(|e| format!("Builtin data declaration error: {e}"))?;
+        self.path_data.insert(path.to_string(), data_id);
+        Ok(data_id)
     }
 }
 /// Compiles a fully qualified, concrete monomorphized program to a native object file.
@@ -1292,6 +1319,15 @@ fn compile_mir_program(
             .define_data(data_id, &desc)
             .map_err(|e| format!("Builtin data definition error: {}", e))?;
     }
+    for (path, data_id) in &builtins.path_data {
+        let mut desc = DataDescription::new();
+        let mut bytes = path.as_bytes().to_vec();
+        bytes.push(0); // null terminator
+        desc.define(bytes.into_boxed_slice());
+        module
+            .define_data(*data_id, &desc)
+            .map_err(|e| format!("Builtin data declaration error: {}", e))?;
+    }
 
     let product = module.finish();
     let mut buffer = Vec::new();
@@ -1320,13 +1356,342 @@ fn compile_mir_program(
 /// On every path the result (or default) is stored into `destination` when
 /// present, then control continues at `target` (handled by the caller).
 #[allow(clippy::empty_line_after_doc_comments)]
+/// Result of resolving a `read_file` path argument to a native pointer.
+struct PathResolution {
+    /// Pointer to a null-terminated path string.
+    path_ptr: cranelift_codegen::ir::Value,
+    /// Whether the buffer was malloc'd and must be freed after use.
+    needs_free: bool,
+}
+
+/// Resolves the `read_file` path argument to a pointer to a null-terminated
+/// C string. Handles both String locals (stack-resident aggregates copied
+/// into a malloc'd buffer) and string-literal constants (embedded in the
+/// object file as null-terminated data).
+fn resolve_path_pointer(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    emitter: &mut PlaceEmitter<'_, '_>,
+    builtins: &mut BuiltinState,
+    path: &omni_mir::ir::Operand,
+    malloc_ref: cranelift_module::FuncId,
+    func_name: &str,
+) -> Result<PathResolution, String> {
+    match path {
+        omni_mir::ir::Operand::Constant(omni_mir::ir::Constant::Lit(
+            omni_mir::ast::Lit::String(path_str),
+        )) => {
+            let data_id = builtins.ensure_path_data(module, path_str)?;
+            let name_ref = builder.func.declare_imported_user_function(UserExternalName {
+                namespace: 1,
+                index: data_id.as_u32(),
+            });
+            let gv = builder.func.create_global_value(GlobalValueData::Symbol {
+                name: ExternalName::user(name_ref),
+                offset: Imm64::new(0),
+                colocated: true,
+                tls: false,
+            });
+            Ok(PathResolution {
+                path_ptr: builder.ins().symbol_value(types::I64, gv),
+                needs_free: false,
+            })
+        }
+        omni_mir::ir::Operand::Copy(place) | omni_mir::ir::Operand::Move(place) => {
+            let path_place = place.clone();
+            if !path_place.is_local() {
+                return Err(format!(
+                    "Codegen error: read_file path must be a local place in '{func_name}'"
+                ));
+            }
+            let path_ty = emitter.body.local_decls[path_place.local].ty.ok_or_else(|| {
+                format!("Codegen error: read_file path has no type in '{func_name}'")
+            })?;
+            if !matches!(emitter.tcx.get(path_ty), omni_mir::TyKind::String) {
+                return Err(format!(
+                    "Codegen error: read_file path must be String in '{func_name}'"
+                ));
+            }
+            let (addr, _) = resolve_place_address(builder, emitter, &path_place, "read_file path")?;
+            let (slot, base_offset) = match addr {
+                NativeAddress::Stack { slot, offset } => (slot, offset),
+                NativeAddress::Pointer(_) => {
+                    return Err("Codegen error: read_file path must be stack-resident".into())
+                }
+            };
+            let ptr_val =
+                builder.ins().stack_load(types::I64, slot, stack_offset(base_offset, func_name)?);
+            let len_offset = base_offset
+                .checked_add(u64::from(types::I64.bytes()))
+                .ok_or_else(|| "Codegen error: read_file String length overflow".to_string())?;
+            let len_val =
+                builder.ins().stack_load(types::I64, slot, stack_offset(len_offset, func_name)?);
+            // buf = malloc(len + 1); copy path bytes one at a time; buf[len] = 0
+            let one = builder.ins().iconst(types::I64, 1);
+            let alloc_size = builder.ins().iadd(len_val, one);
+            let malloc_func = module.declare_func_in_func(malloc_ref, builder.func);
+            let malloc_inst = builder.ins().call(malloc_func, &[alloc_size]);
+            let buf_ptr = builder.inst_results(malloc_inst)[0];
+
+            // Copy loop over path[0..len); `i` is loop-carried via a block parameter.
+            let copy_done = builder.create_block();
+            let copy_loop = builder.create_block();
+            builder.append_block_param(copy_loop, types::I64);
+            let zero_i64 = builder.ins().iconst(types::I64, 0);
+            builder.ins().jump(copy_loop, &[zero_i64]);
+
+            builder.switch_to_block(copy_loop);
+            let i = builder.block_params(copy_loop)[0];
+            let in_range = builder.ins().icmp(IntCC::SignedLessThan, i, len_val);
+            let copy_body = builder.create_block();
+            builder.ins().brif(in_range, copy_body, &[], copy_done, &[]);
+
+            builder.switch_to_block(copy_body);
+            let src_addr = builder.ins().iadd(ptr_val, i);
+            let byte = builder.ins().load(types::I8, MemFlags::trusted(), src_addr, 0);
+            let dst_addr = builder.ins().iadd(buf_ptr, i);
+            builder.ins().store(MemFlags::trusted(), byte, dst_addr, 0);
+            let next_i = builder.ins().iadd(i, one);
+            builder.ins().jump(copy_loop, &[next_i]);
+
+            builder.switch_to_block(copy_done);
+            let null_addr = builder.ins().iadd(buf_ptr, len_val);
+            let zero_byte = builder.ins().iconst(types::I8, 0);
+            builder.ins().store(MemFlags::trusted(), zero_byte, null_addr, 0);
+            Ok(PathResolution { path_ptr: buf_ptr, needs_free: true })
+        }
+        _ => Err("Codegen error: read_file path must be a place or string literal".into()),
+    }
+}
+
+/// Declares the libc functions needed by `read_file_len` / `read_file_byte`.
+fn declare_file_libc_funcs(module: &mut ObjectModule) -> Result<FileLibcFuncs, String> {
+    let ptr_ty = types::I64;
+    let int_ty = types::I32;
+    let default_cc = module.isa().default_call_conv();
+
+    let make_sig = move |params: &[cranelift_codegen::ir::Type],
+                         ret: cranelift_codegen::ir::Type| {
+        let mut sig = Signature::new(default_cc);
+        for p in params {
+            sig.params.push(AbiParam::new(*p));
+        }
+        sig.returns.push(AbiParam::new(ret));
+        sig
+    };
+
+    let malloc_ref = module
+        .declare_function("malloc", Linkage::Import, &make_sig(&[ptr_ty], ptr_ty))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+    let fopen_ref = module
+        .declare_function("fopen", Linkage::Import, &make_sig(&[ptr_ty, ptr_ty], ptr_ty))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+    let fclose_ref = module
+        .declare_function("fclose", Linkage::Import, &make_sig(&[ptr_ty], int_ty))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+    let fseek_ref = module
+        .declare_function("fseek", Linkage::Import, &make_sig(&[ptr_ty, ptr_ty, int_ty], int_ty))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+    let ftell_ref = module
+        .declare_function("ftell", Linkage::Import, &make_sig(&[ptr_ty], ptr_ty))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+    let fgetc_ref = module
+        .declare_function("fgetc", Linkage::Import, &make_sig(&[ptr_ty], int_ty))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+    let free_ref = module
+        .declare_function("free", Linkage::Import, &make_sig(&[ptr_ty], types::I64))
+        .map_err(|e| format!("Builtin declaration error: {e}"))?;
+
+    Ok(FileLibcFuncs {
+        malloc: malloc_ref,
+        fopen: fopen_ref,
+        fclose: fclose_ref,
+        fseek: fseek_ref,
+        ftell: ftell_ref,
+        fgetc: fgetc_ref,
+        free: free_ref,
+    })
+}
+
+/// Libc function references for file I/O builtins.
+struct FileLibcFuncs {
+    malloc: cranelift_module::FuncId,
+    fopen: cranelift_module::FuncId,
+    fclose: cranelift_module::FuncId,
+    fseek: cranelift_module::FuncId,
+    ftell: cranelift_module::FuncId,
+    fgetc: cranelift_module::FuncId,
+    free: cranelift_module::FuncId,
+}
+
+/// Mode of file read operation.
+enum ReadFileOp {
+    Len,
+    Byte,
+}
+
+/// Emits `read_file_len(path: String) -> Int` or `read_file_byte(path: String, index: Int) -> Int`
+/// natively via libc file I/O. Handles both String-local paths (copied into a
+/// malloc'd buffer) and string-literal paths (embedded in the object file).
+fn emit_read_file_builtin(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    emitter: &mut PlaceEmitter<'_, '_>,
+    builtins: &mut BuiltinState,
+    args: &[omni_mir::ir::Operand],
+    destination: Option<omni_mir::ir::Place>,
+    op: ReadFileOp,
+) -> Result<(), String> {
+    let path = match &op {
+        ReadFileOp::Len => {
+            let [path] = args else {
+                return Err("Codegen error: read_file_len requires exactly 1 argument".into());
+            };
+            path
+        }
+        ReadFileOp::Byte => {
+            let [path, _index] = args else {
+                return Err("Codegen error: read_file_byte requires exactly 2 arguments".into());
+            };
+            path
+        }
+    };
+
+    let index_val = match &op {
+        ReadFileOp::Len => None,
+        ReadFileOp::Byte => {
+            let [_path, index] = args else {
+                unreachable!("argument count checked above");
+            };
+            Some(lower_operand_to_cl(
+                builder,
+                emitter,
+                module,
+                &std::collections::HashMap::new(),
+                index,
+            )?)
+        }
+    };
+
+    // Destination variable (scalar Int local).
+    let dest_var = match &destination {
+        Some(dest) if dest.is_local() => match emitter.storage.get(&dest.local) {
+            Some(NativeStorage::Scalar(v)) => *v,
+            _ => return Err("Codegen error: read_file destination has no scalar storage".into()),
+        },
+        Some(_) => {
+            return Err("Codegen error: read_file destination must be a whole scalar local".into())
+        }
+        None => return Err("Codegen error: read_file requires a destination".into()),
+    };
+
+    // ---- Declare libc functions ----
+    let funcs = declare_file_libc_funcs(module)?;
+    let ptr_ty = types::I64;
+    let int_ty = types::I32;
+
+    // Resolve path to a native pointer.
+    let path_res = resolve_path_pointer(
+        builder,
+        module,
+        emitter,
+        builtins,
+        path,
+        funcs.malloc,
+        emitter.func_name,
+    )?;
+
+    // Mode string "r\0".
+    let mode_data = builtins.ensure_mode_string(module)?;
+    let mode_name_ref = builder.func.declare_imported_user_function(UserExternalName {
+        namespace: 1,
+        index: mode_data.as_u32(),
+    });
+    let mode_gv = builder.func.create_global_value(GlobalValueData::Symbol {
+        name: ExternalName::user(mode_name_ref),
+        offset: Imm64::new(0),
+        colocated: true,
+        tls: false,
+    });
+    let mode_ptr = builder.ins().symbol_value(ptr_ty, mode_gv);
+
+    // file = fopen(path_ptr, "r")
+    let fopen_func = module.declare_func_in_func(funcs.fopen, builder.func);
+    let fopen_inst = builder.ins().call(fopen_func, &[path_res.path_ptr, mode_ptr]);
+    let file_ptr = builder.inst_results(fopen_inst)[0];
+
+    // Temporary variable for the result across basic blocks.
+    // Both ops produce an `Int` (I64) result; the byte op zero-extends below.
+    let result_ty = ptr_ty;
+    // done_block merges the two results via a block parameter (SSA phi).
+    let done_block = builder.create_block();
+    builder.append_block_param(done_block, result_ty);
+
+    // Basic blocks for the fopen NULL check.
+    let null_block = builder.create_block();
+    let success_block = builder.create_block();
+
+    let is_null = builder.ins().icmp_imm(IntCC::Equal, file_ptr, 0);
+    builder.ins().brif(is_null, null_block, &[], success_block, &[]);
+
+    // null_block: if needs_free, free(path buffer); result = default.
+    builder.switch_to_block(null_block);
+    if path_res.needs_free {
+        let free_func = module.declare_func_in_func(funcs.free, builder.func);
+        let _ = builder.ins().call(free_func, &[path_res.path_ptr]);
+    }
+    let default_val = match op {
+        ReadFileOp::Len => builder.ins().iconst(ptr_ty, -1),
+        ReadFileOp::Byte => builder.ins().iconst(ptr_ty, 0),
+    };
+    builder.ins().jump(done_block, &[default_val]);
+
+    // success_block: file-specific operation.
+    builder.switch_to_block(success_block);
+    let result = match op {
+        ReadFileOp::Len => {
+            // fseek(file, 0, SEEK_END); result = ftell(file)
+            let zero_i64 = builder.ins().iconst(ptr_ty, 0);
+            let seek_end = builder.ins().iconst(int_ty, 2); // SEEK_END
+            let fseek_func = module.declare_func_in_func(funcs.fseek, builder.func);
+            let _ = builder.ins().call(fseek_func, &[file_ptr, zero_i64, seek_end]);
+            let ftell_func = module.declare_func_in_func(funcs.ftell, builder.func);
+            let ftell_inst = builder.ins().call(ftell_func, &[file_ptr]);
+            builder.inst_results(ftell_inst)[0]
+        }
+        ReadFileOp::Byte => {
+            // fseek(file, index, SEEK_SET); byte = fgetc(file);
+            // result = (byte == -1) ? 0 : byte
+            let seek_set = builder.ins().iconst(int_ty, 0); // SEEK_SET
+            let index_val = index_val.expect("index required for read_file_byte");
+            let fseek_func = module.declare_func_in_func(funcs.fseek, builder.func);
+            let _ = builder.ins().call(fseek_func, &[file_ptr, index_val, seek_set]);
+            let fgetc_func = module.declare_func_in_func(funcs.fgetc, builder.func);
+            let fgetc_inst = builder.ins().call(fgetc_func, &[file_ptr]);
+            let byte_int = builder.inst_results(fgetc_inst)[0];
+            let is_eof = builder.ins().icmp_imm(IntCC::Equal, byte_int, -1);
+            let eof_zero = builder.ins().iconst(int_ty, 0);
+            let selected = builder.ins().select(is_eof, eof_zero, byte_int);
+            builder.ins().uextend(types::I64, selected)
+        }
+    };
+    let fclose_func = module.declare_func_in_func(funcs.fclose, builder.func);
+    let _ = builder.ins().call(fclose_func, &[file_ptr]);
+    if path_res.needs_free {
+        let free_func = module.declare_func_in_func(funcs.free, builder.func);
+        let _ = builder.ins().call(free_func, &[path_res.path_ptr]);
+    }
+    builder.ins().jump(done_block, &[result]);
+
+    // done_block: result arrives via block parameter.
+    builder.switch_to_block(done_block);
+    let result = builder.block_params(done_block)[0];
+
+    builder.def_var(dest_var, result);
+    Ok(())
+}
+
 /// Emits `read_file_len(path: String) -> Int` natively via libc file I/O.
-///
-/// The Omni `String` argument is a `(ptr, len)` aggregate rooted at a stack
-/// local. Its bytes are copied into a malloc'd, null-terminated buffer and
-/// handed to `fopen`. On success the file length is reported by `ftell`;
-/// on failure the result is `-1`. The result is stored into `destination`
-/// and the function returns early from [`emit_builtin_call`].
 fn emit_read_file_len(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -1335,202 +1700,11 @@ fn emit_read_file_len(
     args: &[omni_mir::ir::Operand],
     destination: Option<omni_mir::ir::Place>,
 ) -> Result<(), String> {
-    let [path] = args else {
-        return Err("Codegen error: read_file_len requires exactly 1 argument".into());
-    };
-
-    let path_place = match path {
-        omni_mir::ir::Operand::Copy(place) | omni_mir::ir::Operand::Move(place) => place.clone(),
-        _ => return Err("Codegen error: read_file_len path must be a place".into()),
-    };
-
-    if !path_place.is_local() {
-        return Err("Codegen error: read_file_len path must be a local place".into());
-    }
-
-    let path_ty = emitter.body.local_decls[path_place.local]
-        .ty
-        .ok_or_else(|| "Codegen error: read_file_len path has no type".to_string())?;
-    if !matches!(emitter.tcx.get(path_ty), omni_mir::TyKind::String) {
-        return Err("Codegen error: read_file_len path must be String".into());
-    }
-
-    // Resolve the String aggregate to its stack slot; part 0 is ptr, part 1 is len.
-    let (addr, _) = resolve_place_address(builder, emitter, &path_place, "read_file_len path")?;
-    let (slot, base_offset) = match addr {
-        NativeAddress::Stack { slot, offset } => (slot, offset),
-        NativeAddress::Pointer(_) => {
-            return Err("Codegen error: read_file_len path must be stack-resident".into())
-        }
-    };
-
-    let ptr_val =
-        builder.ins().stack_load(types::I64, slot, stack_offset(base_offset, emitter.func_name)?);
-    let len_offset = base_offset
-        .checked_add(u64::from(types::I64.bytes()))
-        .ok_or_else(|| "Codegen error: read_file String length offset overflow".to_string())?;
-    let len_val =
-        builder.ins().stack_load(types::I64, slot, stack_offset(len_offset, emitter.func_name)?);
-
-    // Destination variable (scalar Int local).
-    let dest_var = match &destination {
-        Some(dest) if dest.is_local() => match emitter.storage.get(&dest.local) {
-            Some(NativeStorage::Scalar(v)) => *v,
-            _ => {
-                return Err("Codegen error: read_file_len destination has no scalar storage".into())
-            }
-        },
-        Some(_) => {
-            return Err(
-                "Codegen error: read_file_len destination must be a whole scalar local".into()
-            )
-        }
-        None => return Err("Codegen error: read_file_len requires a destination".into()),
-    };
-
-    // ---- Declare libc functions ----
-    let ptr_ty = types::I64;
-    let int_ty = types::I32;
-    let default_cc = module.isa().default_call_conv();
-
-    let make_sig = move |params: &[cranelift_codegen::ir::Type],
-                         ret: cranelift_codegen::ir::Type| {
-        let mut sig = Signature::new(default_cc);
-        for p in params {
-            sig.params.push(AbiParam::new(*p));
-        }
-        sig.returns.push(AbiParam::new(ret));
-        sig
-    };
-
-    let malloc_ref = {
-        let func = module
-            .declare_function("malloc", Linkage::Import, &make_sig(&[ptr_ty], ptr_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let memcpy_ref = {
-        let func = module
-            .declare_function(
-                "memcpy",
-                Linkage::Import,
-                &make_sig(&[ptr_ty, ptr_ty, ptr_ty], ptr_ty),
-            )
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fopen_ref = {
-        let func = module
-            .declare_function("fopen", Linkage::Import, &make_sig(&[ptr_ty, ptr_ty], ptr_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fclose_ref = {
-        let func = module
-            .declare_function("fclose", Linkage::Import, &make_sig(&[ptr_ty], int_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fseek_ref = {
-        let func = module
-            .declare_function(
-                "fseek",
-                Linkage::Import,
-                &make_sig(&[ptr_ty, ptr_ty, int_ty], int_ty),
-            )
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let ftell_ref = {
-        let func = module
-            .declare_function("ftell", Linkage::Import, &make_sig(&[ptr_ty], ptr_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let free_ref = {
-        let func = module
-            .declare_function("free", Linkage::Import, &make_sig(&[ptr_ty], types::I64))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        // `free` returns void; Cranelift still models it as returning I64 for
-        // uniform call handling, but the value is unused.
-        module.declare_func_in_func(func, builder.func)
-    };
-
-    // Mode string "r\0".
-    let mode_data = builtins.ensure_mode_string(module)?;
-    let mode_name_ref = builder.func.declare_imported_user_function(UserExternalName {
-        namespace: 1,
-        index: mode_data.as_u32(),
-    });
-    let mode_gv = builder.func.create_global_value(GlobalValueData::Symbol {
-        name: ExternalName::user(mode_name_ref),
-        offset: Imm64::new(0),
-        colocated: true,
-        tls: false,
-    });
-    let mode_ptr = builder.ins().symbol_value(ptr_ty, mode_gv);
-
-    // buf = malloc(len + 1)
-    let one = builder.ins().iconst(ptr_ty, 1);
-    let alloc_size = builder.ins().iadd(len_val, one);
-    let malloc_inst = builder.ins().call(malloc_ref, &[alloc_size]);
-    let buf_ptr = builder.inst_results(malloc_inst)[0];
-
-    // memcpy(buf, path_ptr, len)
-    let _ = builder.ins().call(memcpy_ref, &[buf_ptr, ptr_val, len_val]);
-
-    // Store null terminator at buf[len].
-    let null_addr = builder.ins().iadd(buf_ptr, len_val);
-    let zero_byte = builder.ins().iconst(types::I8, 0);
-    builder.ins().store(MemFlags::trusted(), zero_byte, null_addr, 0);
-
-    // file = fopen(buf, "r")
-    let fopen_inst = builder.ins().call(fopen_ref, &[buf_ptr, mode_ptr]);
-    let file_ptr = builder.inst_results(fopen_inst)[0];
-
-    // Temporary variable for the result across basic blocks.
-    let result_var = Variable::from_u32(u32::MAX);
-    builder.declare_var(result_var, ptr_ty);
-
-    // Basic blocks for the fopen NULL check.
-    let null_block = builder.create_block();
-    let success_block = builder.create_block();
-    let done_block = builder.create_block();
-
-    let is_null = builder.ins().icmp_imm(IntCC::Equal, file_ptr, 0);
-    builder.ins().brif(is_null, null_block, &[], success_block, &[]);
-
-    // null_block: free(buf), result = -1.
-    builder.switch_to_block(null_block);
-    let _ = builder.ins().call(free_ref, &[buf_ptr]);
-    let neg_one = builder.ins().iconst(ptr_ty, -1);
-    builder.def_var(result_var, neg_one);
-    builder.ins().jump(done_block, &[]);
-
-    // success_block: fseek(file, 0, SEEK_END); result = ftell(file);
-    // fclose(file); free(buf).
-    builder.switch_to_block(success_block);
-    let zero_i64 = builder.ins().iconst(ptr_ty, 0);
-    let seek_end = builder.ins().iconst(int_ty, 2); // SEEK_END
-    let _ = builder.ins().call(fseek_ref, &[file_ptr, zero_i64, seek_end]);
-    let ftell_inst = builder.ins().call(ftell_ref, &[file_ptr]);
-    let file_len = builder.inst_results(ftell_inst)[0];
-    let _ = builder.ins().call(fclose_ref, &[file_ptr]);
-    let _ = builder.ins().call(free_ref, &[buf_ptr]);
-    builder.def_var(result_var, file_len);
-    builder.ins().jump(done_block, &[]);
-
-    // done_block: result is in result_var.
-    builder.switch_to_block(done_block);
-    let result = builder.use_var(result_var);
-
-    builder.def_var(dest_var, result);
-    Ok(())
+    emit_read_file_builtin(builder, module, emitter, builtins, args, destination, ReadFileOp::Len)
 }
 
 /// Emits `read_file_byte(path: String, index: Int) -> Int` natively via libc
-/// file I/O. Opens the file, seeks to `index`, reads one byte via `fgetc`,
-/// and returns it (or `0` if the file cannot be opened or the byte is EOF).
+/// file I/O.
 fn emit_read_file_byte(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -1539,200 +1713,7 @@ fn emit_read_file_byte(
     args: &[omni_mir::ir::Operand],
     destination: Option<omni_mir::ir::Place>,
 ) -> Result<(), String> {
-    let [path, index] = args else {
-        return Err("Codegen error: read_file_byte requires exactly 2 arguments".into());
-    };
-
-    let path_place = match path {
-        omni_mir::ir::Operand::Copy(place) | omni_mir::ir::Operand::Move(place) => place.clone(),
-        _ => return Err("Codegen error: read_file_byte path must be a place".into()),
-    };
-
-    if !path_place.is_local() {
-        return Err("Codegen error: read_file_byte path must be a local place".into());
-    }
-
-    let path_ty = emitter.body.local_decls[path_place.local]
-        .ty
-        .ok_or_else(|| "Codegen error: read_file_byte path has no type".to_string())?;
-    if !matches!(emitter.tcx.get(path_ty), omni_mir::TyKind::String) {
-        return Err("Codegen error: read_file_byte path must be String".into());
-    }
-
-    let index_val =
-        lower_operand_to_cl(builder, emitter, module, &std::collections::HashMap::new(), index)?;
-
-    // Resolve the String aggregate to its stack slot; part 0 is ptr, part 1 is len.
-    let (addr, _) = resolve_place_address(builder, emitter, &path_place, "read_file_byte path")?;
-    let (slot, base_offset) = match addr {
-        NativeAddress::Stack { slot, offset } => (slot, offset),
-        NativeAddress::Pointer(_) => {
-            return Err("Codegen error: read_file_byte path must be stack-resident".into())
-        }
-    };
-
-    let ptr_val =
-        builder.ins().stack_load(types::I64, slot, stack_offset(base_offset, emitter.func_name)?);
-    let len_offset = base_offset
-        .checked_add(u64::from(types::I64.bytes()))
-        .ok_or_else(|| "Codegen error: read_file String length offset overflow".to_string())?;
-    let len_val =
-        builder.ins().stack_load(types::I64, slot, stack_offset(len_offset, emitter.func_name)?);
-
-    // Destination variable (scalar Int local).
-    let dest_var = match &destination {
-        Some(dest) if dest.is_local() => match emitter.storage.get(&dest.local) {
-            Some(NativeStorage::Scalar(v)) => *v,
-            _ => {
-                return Err("Codegen error: read_file_byte destination has no scalar storage".into())
-            }
-        },
-        Some(_) => {
-            return Err(
-                "Codegen error: read_file_byte destination must be a whole scalar local".into()
-            )
-        }
-        None => return Err("Codegen error: read_file_byte requires a destination".into()),
-    };
-
-    // ---- Declare libc functions ----
-    let ptr_ty = types::I64;
-    let int_ty = types::I32;
-    let default_cc = module.isa().default_call_conv();
-
-    let make_sig = move |params: &[cranelift_codegen::ir::Type],
-                         ret: cranelift_codegen::ir::Type| {
-        let mut sig = Signature::new(default_cc);
-        for p in params {
-            sig.params.push(AbiParam::new(*p));
-        }
-        sig.returns.push(AbiParam::new(ret));
-        sig
-    };
-
-    let malloc_ref = {
-        let func = module
-            .declare_function("malloc", Linkage::Import, &make_sig(&[ptr_ty], ptr_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let memcpy_ref = {
-        let func = module
-            .declare_function(
-                "memcpy",
-                Linkage::Import,
-                &make_sig(&[ptr_ty, ptr_ty, ptr_ty], ptr_ty),
-            )
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fopen_ref = {
-        let func = module
-            .declare_function("fopen", Linkage::Import, &make_sig(&[ptr_ty, ptr_ty], ptr_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fclose_ref = {
-        let func = module
-            .declare_function("fclose", Linkage::Import, &make_sig(&[ptr_ty], int_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fseek_ref = {
-        let func = module
-            .declare_function(
-                "fseek",
-                Linkage::Import,
-                &make_sig(&[ptr_ty, ptr_ty, int_ty], int_ty),
-            )
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let fgetc_ref = {
-        let func = module
-            .declare_function("fgetc", Linkage::Import, &make_sig(&[ptr_ty], int_ty))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-    let free_ref = {
-        let func = module
-            .declare_function("free", Linkage::Import, &make_sig(&[ptr_ty], types::I64))
-            .map_err(|e| format!("Builtin declaration error: {e}"))?;
-        module.declare_func_in_func(func, builder.func)
-    };
-
-    // Mode string "r\0".
-    let mode_data = builtins.ensure_mode_string(module)?;
-    let mode_name_ref = builder.func.declare_imported_user_function(UserExternalName {
-        namespace: 1,
-        index: mode_data.as_u32(),
-    });
-    let mode_gv = builder.func.create_global_value(GlobalValueData::Symbol {
-        name: ExternalName::user(mode_name_ref),
-        offset: Imm64::new(0),
-        colocated: true,
-        tls: false,
-    });
-    let mode_ptr = builder.ins().symbol_value(ptr_ty, mode_gv);
-
-    // buf = malloc(len + 1)
-    let one = builder.ins().iconst(ptr_ty, 1);
-    let alloc_size = builder.ins().iadd(len_val, one);
-    let malloc_inst = builder.ins().call(malloc_ref, &[alloc_size]);
-    let buf_ptr = builder.inst_results(malloc_inst)[0];
-
-    // memcpy(buf, path_ptr, len)
-    let _ = builder.ins().call(memcpy_ref, &[buf_ptr, ptr_val, len_val]);
-
-    // Store null terminator at buf[len].
-    let null_addr = builder.ins().iadd(buf_ptr, len_val);
-    let zero_byte = builder.ins().iconst(types::I8, 0);
-    builder.ins().store(MemFlags::trusted(), zero_byte, null_addr, 0);
-
-    // file = fopen(buf, "r")
-    let fopen_inst = builder.ins().call(fopen_ref, &[buf_ptr, mode_ptr]);
-    let file_ptr = builder.inst_results(fopen_inst)[0];
-
-    // Temporary variable for the result across basic blocks.
-    let result_var = Variable::from_u32(u32::MAX);
-    builder.declare_var(result_var, int_ty);
-
-    // Basic blocks for the fopen NULL check.
-    let null_block = builder.create_block();
-    let success_block = builder.create_block();
-    let done_block = builder.create_block();
-
-    let is_null = builder.ins().icmp_imm(IntCC::Equal, file_ptr, 0);
-    builder.ins().brif(is_null, null_block, &[], success_block, &[]);
-
-    // null_block: free(buf), result = 0.
-    builder.switch_to_block(null_block);
-    let _ = builder.ins().call(free_ref, &[buf_ptr]);
-    let zero = builder.ins().iconst(int_ty, 0);
-    builder.def_var(result_var, zero);
-    builder.ins().jump(done_block, &[]);
-
-    // success_block: fseek(file, index, SEEK_SET); byte = fgetc(file);
-    // result = (byte == -1) ? 0 : byte; fclose(file); free(buf).
-    builder.switch_to_block(success_block);
-    let seek_set = builder.ins().iconst(int_ty, 0); // SEEK_SET
-    let _ = builder.ins().call(fseek_ref, &[file_ptr, index_val, seek_set]);
-    let fgetc_inst = builder.ins().call(fgetc_ref, &[file_ptr]);
-    let byte_int = builder.inst_results(fgetc_inst)[0];
-    let is_eof = builder.ins().icmp_imm(IntCC::Equal, byte_int, -1);
-    let eof_zero = builder.ins().iconst(int_ty, 0);
-    let result = builder.ins().select(is_eof, eof_zero, byte_int);
-    let _ = builder.ins().call(fclose_ref, &[file_ptr]);
-    let _ = builder.ins().call(free_ref, &[buf_ptr]);
-    builder.def_var(result_var, result);
-    builder.ins().jump(done_block, &[]);
-
-    // done_block: result is in result_var.
-    builder.switch_to_block(done_block);
-    let result = builder.use_var(result_var);
-
-    builder.def_var(dest_var, result);
-    Ok(())
+    emit_read_file_builtin(builder, module, emitter, builtins, args, destination, ReadFileOp::Byte)
 }
 
 /// Emits a call to a host-provided interpreter builtin directly in native

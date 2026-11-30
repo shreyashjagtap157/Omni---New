@@ -387,3 +387,51 @@ fn main() -> i64 {
     assert_eq!(run_interpreter(source), 0);
     assert_eq!(run_native(source), 0);
 }
+
+/// Runs a source program that reads `fixture` via `read_file_len` /
+/// `read_file_byte`, through both the interpreter and native backends,
+/// asserting interpreter/native agreement. The fixture path is embedded in
+/// the generated source.
+fn run_read_file_conformance(fixture_path: &Path, expected_len: i64, expected_first_byte: i64) {
+    let path_str =
+        fixture_path.to_str().expect("fixture path must be valid Unicode").replace('\\', "/");
+    let source = format!(
+        r#"
+fn main() -> i64 {{
+    let n = read_file_len("{}");
+    let b = read_file_byte("{}", 0);
+    return n + b;
+}}
+"#,
+        path_str, path_str
+    );
+    assert_eq!(run_interpreter(&source), expected_len + expected_first_byte);
+    assert_eq!(run_native(&source), expected_len + expected_first_byte);
+}
+
+#[test]
+fn test_read_file_len_native_agrees_with_interpreter() {
+    let temp = TempTestDir::new("read_file_len");
+    temp.source("fixture.omni", "hello\n");
+    let fixture = temp.path().join("fixture.omni");
+    // "hello\n" is 6 bytes; first byte 'h' = 104; 6 + 104 = 110.
+    run_read_file_conformance(&fixture, 6, 104);
+}
+
+#[test]
+fn test_read_file_len_single_byte_native_agrees_with_interpreter() {
+    let temp = TempTestDir::new("read_file_byte");
+    temp.source("one.omni", "A");
+    let fixture = temp.path().join("one.omni");
+    // "A" is 1 byte; first byte 'A' = 65; 1 + 65 = 66.
+    run_read_file_conformance(&fixture, 1, 65);
+}
+
+#[test]
+fn test_read_file_len_empty_file_native_agrees_with_interpreter() {
+    let temp = TempTestDir::new("read_file_empty");
+    temp.source("empty.omni", "");
+    let fixture = temp.path().join("empty.omni");
+    // "" is 0 bytes; read_file_byte at index 0 returns 0 (EOF); 0 + 0 = 0.
+    run_read_file_conformance(&fixture, 0, 0);
+}
