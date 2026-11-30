@@ -235,7 +235,30 @@ impl<'a> TargetLayout<'a> {
                 let parts = self.layout_parts(tcx, fields.into_iter())?;
                 Ok(finish_parts(parts))
             }
-            // Reference, function, enum, string, closure and task types have no
+            TyKind::String => {
+                // A String is laid out as a (ptr, len) pair: a pointer to the
+                // byte buffer followed by its length in bytes. Both parts are
+                // target-pointer-sized scalars (I64 on all currently supported
+                // 64-bit targets). This matches the native ABI convention used
+                // by `read_file_len` / `read_file_byte` builtins.
+                let pointer_size = self.facts.pointer_size;
+                let ptr_layout = TypeLayout {
+                    size: pointer_size,
+                    align: pointer_size.max(1),
+                    parts: Vec::new(),
+                };
+                let len_layout = TypeLayout {
+                    size: pointer_size,
+                    align: pointer_size.max(1),
+                    parts: Vec::new(),
+                };
+                let parts = vec![
+                    PartLayout::new(Some("ptr".to_string()), 0, ptr_layout),
+                    PartLayout::new(Some("len".to_string()), pointer_size, len_layout),
+                ];
+                Ok(finish_parts(parts))
+            }
+            // Reference, function, enum, closure and task types have no
             // defined native representation yet. They are rejected rather than
             // given an invented one, which is the point of the fail-closed rule.
             _ => Err(LayoutError::Unrepresentable { ty: name }),
@@ -495,15 +518,16 @@ mod tests {
 
     #[test]
     fn a_type_without_a_defined_representation_fails_closed() {
-        // Reference, function, string and enum types have no normative native
-        // representation. They must be rejected, never given an invented one.
+        // Reference, function, enum, closure and task types have no normative
+        // native representation. String now has a defined (ptr, len) layout and
+        // is therefore excluded from this fail-closed set. They must be
+        // rejected, never given an invented one.
         let layout = host_layout();
         let mut tcx = TyCtxt::new();
         let int_ty = tcx.intern(TyKind::Int);
         let cases = vec![
             TyKind::Reference { lifetime: None, mutable: false, inner: int_ty },
             TyKind::Fn(vec![int_ty], int_ty),
-            TyKind::String,
             TyKind::Enum("Colour".to_string(), vec![]),
         ];
         for kind in cases {
