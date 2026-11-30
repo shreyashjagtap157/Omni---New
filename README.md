@@ -2,7 +2,7 @@
 
 This repository contains the Rust implementation of the Omni Edition 1 programming language and toolchain. The implementation is governed by the normative specifications under `spec/`; implementation behavior must not be invented locally when a specification is silent or contradictory.
 
-> **Repository status — 23 November 2026:** this remains an active, early-stage Rust compiler/toolchain, not a complete production compiler or self-hosted language. Exact `main` baseline `82c756801c8112a13493ff3231f571db4ea9c17c` passed the Windows, Linux and macOS CI pipelines, both isolated memory-model suites, strict inventory-validator regression tests, Rust tests, strict Clippy, Cargo Audit and CodeQL analyses. The CI result does not grant first-stage qualification: the current 26-item inventory is 23 Verified / 1 Partial / 1 Accepted / 1 Blocked. COMP-019 package/build entry points remain placeholders; production Authenticode trust and the owner-attested formal qualification record are also outstanding. See [Actions](https://github.com/shreyashjagtap157/Omni---New/actions) for exact run evidence.
+> **Repository status — 23 November 2026:** this remains an active, early-stage Rust compiler/toolchain, not a complete production compiler or self-hosted language. Exact `main` baseline `82c756801c8112a13493ff3231f571db4ea9c17c` passed the Windows, Linux and macOS CI pipelines, both isolated memory-model suites, strict inventory-validator regression tests, Rust tests, strict Clippy, Cargo Audit and CodeQL analyses. The current macOS regression has made COMP-020 Partial, in addition to COMP-019; the CI result does not grant first-stage qualification: the current 26-item inventory is 22 Verified / 2 Partial / 1 Accepted / 1 Blocked. COMP-019 package/build entry points remain placeholders; production Authenticode trust and the owner-attested formal qualification record are also outstanding. See [Actions](https://github.com/shreyashjagtap157/Omni---New/actions) for exact run evidence.
 
 ## Generational roadmap
 
@@ -11,6 +11,8 @@ This repository contains the Rust implementation of the Omni Edition 1 programmi
 - **Stage 3:** Omni-written, independently qualified self-hosting Omni, from 2.0.0.1 to 3.0.0.0.
 
 These are roadmap targets, not claims that all stages have been completed.
+
+**Project product version:** `major.minor.patch.revision` (`X.Y.Z.W`). It is separate from language edition, specification candidate, engineering milestone/foundation gate (`OMNI-IMP-*`), Rust crate version, ABI, runtime and artifact version. The master charter leaves the older `R.M.m.P` milestone scheme's relationship to product versioning for a dedicated ADR.
 
 ## Repository map
 
