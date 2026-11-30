@@ -1142,6 +1142,9 @@ impl TypeChecker {
         match expr {
             Expr::Return(_) | Expr::Break { .. } | Expr::Continue { .. } => true,
             Expr::Block(stmts) => stmts.last().is_some_and(|s| self.block_diverges(s)),
+            // A `let x = ...; body` diverges exactly when its body does; the
+            // binding itself never transfers control.
+            Expr::Let { body, .. } => self.block_diverges(body),
             // An unsafe block diverges exactly when its body does; the marker
             // changes no control flow.
             Expr::UnsafeBlock { body } => self.block_diverges(body),

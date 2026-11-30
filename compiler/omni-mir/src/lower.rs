@@ -18,6 +18,8 @@ fn expr_diverges(expr: &omni_types::ast::Expr) -> bool {
     match expr {
         Expr::Return(_) | Expr::Break { .. } | Expr::Continue { .. } => true,
         Expr::Block(stmts) => stmts.last().is_some_and(expr_diverges),
+        // A `let x = ...; body` diverges exactly when its body does.
+        Expr::Let { body, .. } => expr_diverges(body),
         Expr::UnsafeBlock { body } => expr_diverges(body),
         _ => false,
     }
