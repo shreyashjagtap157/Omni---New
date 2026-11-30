@@ -43,11 +43,23 @@ All five fixtures are **input-driven**: each reads real source bytes from the ho
    - Recognizes identifiers/keywords (`fn`, `let`, `mut`, `struct`, `return`, `if`, `else`, `while`), integer literals, and single + multi-char punctuation (`->`, `==`, `!=`, `<=`, `>=`, `<<`, `>>`, `&&`, `||`).
    - Does not yet implement the full normative lexical contract: arbitrary source input beyond the byte subset scanned, full Unicode identifiers, complete literal/comment/trivia handling, source-span diagnostics, malformed-input behavior or recovery.
 
-2. **`parser.omni` — input-driven tokenizer with token-stream mode**
-   - Reads real source bytes via `input_len`/`input_byte` and tokenizes them (identifiers, integer literals, punctuation, multi-char operators).
-   - When every input byte is a valid lexer token kind (0-38), enters token-stream mode and hashes the kind stream derived from the lexer's output, as exercised by `test_self_host_lexer_to_parser_chain_agrees`.
-   - Returns a deterministic token-count/hash derived purely from the input.
-   - It does **not** recognize productions, construct a general AST, or report parse diagnostics. Despite the historical filename/comment, this is not yet a recursive-descent parser.
+2. **`parser.omni` — genuine recursive-descent parser with precedence climbing**
+   - Reads real source bytes via `input_len`/`input_byte` and tokenizes them
+     (identifiers, integer literals, punctuation, multi-char operators).
+   - When every input byte is a valid lexer token kind (0-38), enters
+     token-stream mode and consumes token kinds from the lexer's output,
+     as exercised by `test_self_host_lexer_to_parser_chain_agrees`.
+   - Implements genuine recursive-descent parsing with precedence climbing
+     for binary operators, recognizing the Edition 1 expression grammar
+     (literals, identifiers, parenthesized expressions, blocks, unary `-`/`!`,
+     binary `+`-`-`*`/`/`/`==`/`!=`/`<`/`<=`/`>`/`>=`/`&&`/`||`, assignments),
+     declarations (`fn`, `struct`, `let`), statements (`return`, `if`/`else`,
+     `while`, blocks, expression statements), and top-level declarations.
+   - Returns a deterministic structural hash derived from the parsed AST.
+   - All hash arithmetic is bounded with `% pos_mod()` to prevent overflow;
+     every parse loop advances at least one position to prevent infinite loops.
+   - `match_kind_src` correctly dispatches between source-text tokenization
+     and token-stream kind reading based on input mode.
 
 3. **`names.omni` — input-driven name resolver simulator**
    - Scans real source bytes via `input_len`/`input_byte`, collects identifiers with their lexical scope level (`{`/`}` open/close a scope), and simulates shadowing resolution on the scanned symbols.
@@ -75,7 +87,16 @@ The interpreter/native execution of these fixtures demonstrates that the particu
 The bootstrap pipeline in §2 describes the end goal (Stage 0 Rust seed → Stage 1 Omni → Stage 2 self-built Omni → Stage 3 convergence). Current state:
 
 - **Stage 0 (Rust seed)**: complete and available as the permanent validation oracle and differential test harness (`omni-driver`, `omni-lex`, `omni-parse`, `omni-types`, `omni-mir`, `omni-verify`, `omni-machine`, `omni-codegen`).
-- **Stage 1 (Omni components)**: the five `.omni` fixtures above are input-driven and pass interpreter-vs-native differential agreement on their own source, but they are **not yet a composable compiler pipeline** and cannot compile arbitrary Omni source.
+- **Stage 1 (Omni components)**: lexer.omni and parser.omni are input-driven
+  and pass interpreter-vs-native differential agreement on their own source.
+  parser.omni is now a genuine recursive-descent parser with precedence
+  climbing that recognizes productions, constructs a deterministic structural
+  hash, and correctly consumes the lexer's token-kind stream in token-stream
+  mode (verified by `test_self_host_lexer_to_parser_chain_agrees`). The
+  fixtures are **not yet a composable compiler pipeline** and cannot compile
+  arbitrary Omni source — names.omni, types.omni, and mir.omni remain
+  input-driven simulations not connected to parsed/declared/resolved
+  representations.
 - **Stage 2 (Self-built Omni compiler) / Stage 3 (convergence)**: not yet implemented. No self-build, DDC, stage comparison, deterministic artifact, provenance, or recovery infrastructure exists in the tree.
 
 Qualifying reproducible self-hosting requires an Omni-written compiler that can parse, type-check, lower, and emit executable output for Omni source, followed by self-build (Stage 1 compiles Stage 2), stage comparison, deterministic artifacts, provenance and recovery. None of that exists yet; it remains future work.
