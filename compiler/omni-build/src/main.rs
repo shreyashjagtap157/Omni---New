@@ -21,6 +21,27 @@ const LINKER: &str = "cc";
 /// 2. A sibling of the omni-build executable (both crates emit into the same
 ///    Cargo target directory, e.g. `target/debug/omni-driver.exe`).
 /// 3. `omni-driver` resolved from `PATH`.
+fn find_sibling_driver(exe_dir: &Path, driver_name: &str) -> Option<PathBuf> {
+    let sibling = exe_dir.join(driver_name);
+    if sibling.is_file() {
+        return Some(sibling);
+    }
+
+    // Cargo places unit-test executables under target/<profile>/deps, while
+    // normal workspace binaries are emitted one directory above in
+    // target/<profile>. Check that parent when running from a deps directory.
+    if exe_dir.file_name().and_then(|name| name.to_str()) == Some("deps") {
+        if let Some(target_dir) = exe_dir.parent() {
+            let target_sibling = target_dir.join(driver_name);
+            if target_sibling.is_file() {
+                return Some(target_sibling);
+            }
+        }
+    }
+
+    None
+}
+
 fn discover_driver() -> Result<PathBuf, String> {
     // 1. Explicit override.
     if let Ok(bin) = env::var("OMNI_DRIVER_BIN") {
@@ -29,16 +50,16 @@ fn discover_driver() -> Result<PathBuf, String> {
         }
     }
 
-    // 2. Sibling of this executable (same Cargo target directory).
+    // 2. Sibling of this executable or the Cargo profile directory when this
+    //    executable is a unit-test harness under target/<profile>/deps.
     if let Ok(current_exe) = env::current_exe() {
         let exe_dir = current_exe
             .parent()
             .ok_or_else(|| "omni-build executable has no parent directory".to_string())?;
         let driver_name =
             if cfg!(target_os = "windows") { "omni-driver.exe" } else { "omni-driver" };
-        let sibling = exe_dir.join(driver_name);
-        if sibling.is_file() {
-            return Ok(sibling);
+        if let Some(driver) = find_sibling_driver(exe_dir, driver_name) {
+            return Ok(driver);
         }
     }
 
@@ -273,6 +294,26 @@ mod tests {
     fn parse_args_rejects_empty_input() {
         let err = parse_args(&[]).unwrap_err();
         assert!(err.contains("usage"), "empty args must show usage: {err}");
+    }
+
+    #[test]
+    fn discover_driver_finds_workspace_binary_from_deps_directory() {
+        let temp = std::env::temp_dir().join(format!("omni-build-driver-{}", std::process::id()));
+        let deps = temp.join("debug").join("deps");
+        std::fs::create_dir_all(&deps).expect("create deps directory");
+        let driver = temp.join("debug").join(if cfg!(target_os = "windows") {
+            "omni-driver.exe"
+        } else {
+            "omni-driver"
+        });
+        std::fs::write(&driver, b"test executable").expect("write fake driver");
+
+        let discovered = find_sibling_driver(
+            &deps,
+            if cfg!(target_os = "windows") { "omni-driver.exe" } else { "omni-driver" },
+        );
+        assert_eq!(discovered, Some(driver));
+        let _ = std::fs::remove_dir_all(temp);
     }
 
     #[test]
