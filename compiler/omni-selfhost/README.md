@@ -34,19 +34,20 @@ Per §20 of the Master Charter:
 
 ## 3. Experimental Omni-written micro-prototypes (not operational compiler stages)
 
-The files below are early experiments written in Omni. They exercise the Stage-0 Rust compiler on real Omni syntax and explore compiler representations, but they are **hand-authored experiments, not operational compiler stages** and must not be described as a working self-hosted frontend or compiler. They do not yet form a complete lexer → parser → type-checker → MIR → codegen pipeline, cannot compile arbitrary Omni source, and are not connected to one another (there is no module/linker story between `.omni` files).
+The files below are early experiments written in Omni. They exercise the Stage-0 Rust compiler on real Omni syntax and explore compiler representations, but they are **hand-authored experiments, not operational compiler stages** and must not be described as a working self-hosted frontend or compiler. They do not yet form a complete lexer → parser → type-checker → MIR → codegen pipeline, cannot compile arbitrary Omni source, and there is no module/linker story between `.omni` files.
 
-All five fixtures are **input-driven**: each reads real source bytes from the host driver via `input_len`/`input_byte` (none embeds fixed input tables), and all five pass interpreter-vs-native differential agreement (the interpreter reference machine and the native Cranelift backend print the identical `print_int` result on each fixture's own source), verified by `test_self_host_lexer_emits_identical_token_streams` and the `test_native_*_agrees_with_interpreter_on_real_source` tests in `compiler/omni-driver/tests/cli_smoke.rs`.
+All five fixtures are **input-driven**: each reads real source bytes from the host driver via `input_len`/`input_byte` (none embeds fixed input tables), and all five pass interpreter-vs-native differential agreement (the interpreter reference machine and the native Cranelift backend print the identical `print_int` result on each fixture's own source), verified by `test_self_host_lexer_emits_identical_token_streams` and the `test_native_*_agrees_with_interpreter_on_real_source` tests in `compiler/omni-driver/tests/cli_smoke.rs`. The chain test `test_self_host_lexer_to_parser_chain_agrees` additionally verifies that the lexer's emitted token-kind stream is consumed by the parser's token-stream mode under both backends, so lexer → parser is genuinely connected in the differential harness.
 
 1. **`lexer.omni` — input-driven token-stream emitter**
    - Scans real source bytes via `input_len`/`input_byte` and emits `(kind, start, length)` triples per token plus an EOF sentinel (kind 0), one `print_int` per line.
    - Recognizes identifiers/keywords (`fn`, `let`, `mut`, `struct`, `return`, `if`, `else`, `while`), integer literals, and single + multi-char punctuation (`->`, `==`, `!=`, `<=`, `>=`, `<<`, `>>`, `&&`, `||`).
    - Does not yet implement the full normative lexical contract: arbitrary source input beyond the byte subset scanned, full Unicode identifiers, complete literal/comment/trivia handling, source-span diagnostics, malformed-input behavior or recovery.
 
-2. **`parser.omni` — input-driven tokenizer**
+2. **`parser.omni` — input-driven tokenizer with token-stream mode**
    - Reads real source bytes via `input_len`/`input_byte` and tokenizes them (identifiers, integer literals, punctuation, multi-char operators).
+   - When every input byte is a valid lexer token kind (0-38), enters token-stream mode and hashes the kind stream derived from the lexer's output, as exercised by `test_self_host_lexer_to_parser_chain_agrees`.
    - Returns a deterministic token-count/hash derived purely from the input.
-   - It does **not** consume lexer output, recognize productions, construct a general AST, or report parse diagnostics. Despite the historical filename/comment, this is not yet a recursive-descent parser.
+   - It does **not** recognize productions, construct a general AST, or report parse diagnostics. Despite the historical filename/comment, this is not yet a recursive-descent parser.
 
 3. **`names.omni` — input-driven name resolver simulator**
    - Scans real source bytes via `input_len`/`input_byte`, collects identifiers with their lexical scope level (`{`/`}` open/close a scope), and simulates shadowing resolution on the scanned symbols.

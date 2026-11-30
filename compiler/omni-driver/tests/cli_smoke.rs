@@ -581,10 +581,21 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     );
     interp_ints.pop(); // drop trailing "Exit code: N"
 
-    // Write the lexer's token-kind stream as the parser's source bytes.
+    // Write the lexer's token-kind stream as the parser's source bytes. The
+    // lexer emits (kind, start, length) triples plus an EOF sentinel
+    // (kind 0, start = src_len, length 0); token kinds are every third int
+    // starting at index 0. Feeding only kinds exercises the parser's
+    // token-stream mode (parser.omni `is_token_kind`) so the lexer's output
+    // is genuinely consumed as tokens, not re-tokenized as source text.
     let stream_path = temp.path().join("token_stream.omni");
-    let stream_bytes: Vec<u8> = interp_ints.iter().map(|n| *n as u8).collect();
-    std::fs::write(&stream_path, &stream_bytes).expect("write token stream");
+    let token_kinds: Vec<u8> = interp_ints.iter().step_by(3).map(|&n| n as u8).collect();
+    assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
+    assert!(
+        token_kinds.iter().all(|&k| k <= 38),
+        "every lexer token kind must be a valid lexer kind (0-38), got {:?}",
+        token_kinds
+    );
+    std::fs::write(&stream_path, &token_kinds).expect("write token stream");
 
     // Parser under interpreter with source-bytes override.
     let interp_parse = Command::new(DRIVER)
