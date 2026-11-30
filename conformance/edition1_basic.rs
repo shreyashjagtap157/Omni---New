@@ -303,3 +303,87 @@ fn main() -> i64 {
     assert!(object_size > 0 && provenance_size > 0);
     assert_eq!(run_native(source), 1);
 }
+
+#[test]
+fn test_less_than_comparison() {
+    let source = r#"
+fn main() -> i64 {
+    if 3 < 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_less_than_false_branch() {
+    let source = r#"
+fn main() -> i64 {
+    if 7 < 3 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
+#[test]
+fn test_logical_and_comparison() {
+    let source = r#"
+fn main() -> i64 {
+    if (3 < 5) && (7 > 2) {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_logical_and_short_circuits_false() {
+    let source = r#"
+fn main() -> i64 {
+    if (3 > 5) && (7 > 2) {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
+#[test]
+fn test_logical_or_comparison() {
+    let source = r#"
+fn main() -> i64 {
+    if (3 > 5) || (7 > 2) {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_logical_or_neither_true() {
+    let source = r#"
+fn main() -> i64 {
+    if (3 > 5) || (7 < 2) {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
