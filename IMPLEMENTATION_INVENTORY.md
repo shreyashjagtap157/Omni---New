@@ -11,8 +11,8 @@
 
 | Category   | Count | Items |
 |------------|-------|-------|
-| Verified   | 24    | COMP-001–016, COMP-019, COMP-020–024, INST-003, PLAT-001 |
-| Partial    | 0     | — |
+| Verified   | 23    | COMP-001–016, COMP-019, COMP-021–024, INST-003, PLAT-001 |
+| Pending    | 1     | COMP-020 (needs current-commit Linux/macOS CI evidence) |
 | Accepted   | 1     | ADR-0002 (Alternative C approved; formal qualification record pending) |
 | Blocked    | 1     | INST-002 (production code signing certificates required) |
 | **Total**  | **26**| Mandatory items |
@@ -38,13 +38,19 @@
 | COMP-015 | Driver CLI --run flag | compiler/omni-driver/src/main.rs | --run flag supported, links and runs | Verified |
 | COMP-016 | Installer qualification docs | tools/omni-installer/ | INSTALLER_QUALIFICATION.md created | Verified |
 | COMP-019 | Package/build tools | compiler/omni-pkg/, compiler/omni-build/ | Manifest parser, init/check/build/run, omni-build discovery/delegation, dep name validation; 15 + 5 passing tests; end-to-end emit→link→run→verify exit code | Verified |
-| COMP-020 | Linux/macOS compatibility | GitHub Actions run 44746310922 | validate-linux pass, validate-macos pass | Verified |
+| COMP-020 | Linux/macOS compatibility | GitHub Actions | Needs current-commit hosted-runner CI evidence; historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 4a378c7, results pending. | Pending |
 | INST-003 | Checksums/SBOM generation | tools/omni-installer/ | Compute-FileChecksum() (SHA256) and Write-SBOM() functions implemented; SBOM structure defined | Verified |
 | COMP-021 | Release-candidate stabilization | BLD-006 | RC cycle completed: clean build, full test matrix (fmt, clippy, test), checksums/SBOM generated, installer qualification passed | Verified |
 | COMP-022 | Windows installer qualification (clean Windows) | INST-001/003 | Windows CI job (windows-latest) runs installer-qualify.ps1. Local qualification passed: per-user install, paths with spaces, upgrade, repair, uninstall, reinstall, driver --help, driver --run | Verified |
 | PLAT-001 | C API compatibility | compiler/omni-runtime/ | C ABI surface documented and tested with actual C programs on Windows. omni_rt_alloc/dealloc/write_stdout_byte/flush_stdout/exit/abort all callable from C. C header (omni-rt.h) created. RUNTIME_ABI_VERSION=1, INVALID_ALLOCATION_ID=0. Two C test programs (c_api_basic.c, c_api_write.c) compiled and executed successfully | Verified |
 | COMP-023 | Reference provenance for projected places | compiler/omni-verify/src/ownership.rs | reference_slot_loans map; dereference through projected place resolves slot provenance; 74 ownership tests pass | Verified |
 | COMP-024 | Aggregate-contained reference provenance | compiler/omni-verify/src/ownership.rs | track_aggregate_reference_provenance() records provenance for references stored in struct fields, tuple elements, array elements; move ends source slot loan; 74 ownership tests pass | Verified |
+
+## Pending Items (1)
+
+| ID | Item | Crate/Module | Status | Notes |
+|----|------|-------------|--------|-------|
+| COMP-020 | Linux/macOS compatibility | GitHub Actions | Pending | Needs current-commit hosted-runner CI evidence. Historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 4a378c7, results pending. |
 
 ## Partial Items (0)
 
@@ -99,7 +105,7 @@
 | COMP-017 | N/A (duplicate of COMP-011; not a separate mandatory requirement) |
 | COMP-018 | N/A (identifier does not exist) |
 | COMP-019 | Verified |
-| COMP-020 | Verified |
+| COMP-020 | Pending |
 | COMP-021 | Verified |
 | COMP-022 | Verified |
 | COMP-023 | Verified |
@@ -132,3 +138,4 @@
 
 2026-11-23: Reconciled all 26 mandatory IDs and corrected source-backed status: 23 Verified, COMP-019 Partial, ADR-0002 Accepted, and INST-002 Blocked. COMP-017 is a duplicate of COMP-011 and COMP-018 is unregistered; both are excluded from the denominator.
 2026-11-29 (this session): COMP-019 reconciled to Verified — omni-pkg (15 tests) and omni-build (5 tests) pass end-to-end (emit→link→run→verify exit code); build/package orchestration is substantive, not placeholder. Registry-based dependency fetching tracked as future enhancement. Inventory now 24 Verified / 0 Partial / 1 Accepted / 1 Blocked. Self-hosting README `read_file` Known Gap removed — native read_file implemented and covered by Edition 1 conformance tests.
+2026-11-30 (this session): COMP-020 moved from Verified to Pending — historical GitHub Actions run 44746310922 (commit 8581706f) is not sufficient evidence for current main. CI triggered by push 4a378c7; results pending. Inventory now 23 Verified / 1 Pending / 1 Accepted / 1 Blocked. Parser hash overflow fixed (% pos_mod() wrapping), infinite-loop guards added in main loop/parse_block/parse_struct, Let divergence added to type checker and MIR lowering. All operator conformance tests pass (38/38).
