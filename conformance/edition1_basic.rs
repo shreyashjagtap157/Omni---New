@@ -388,6 +388,234 @@ fn main() -> i64 {
     assert_eq!(run_native(source), 0);
 }
 
+#[test]
+fn test_subtraction() {
+    let source = r#"
+fn main() -> i64 {
+    return 42 - 10;
+}
+"#;
+    assert_eq!(run_interpreter(source), 32);
+    assert_eq!(run_native(source), 32);
+}
+
+#[test]
+fn test_subtraction_negative_result() {
+    let source = r#"
+fn main() -> i64 {
+    return 10 - 42;
+}
+"#;
+    assert_eq!(run_interpreter(source), -32);
+    assert_eq!(run_native(source), -32);
+}
+
+#[test]
+fn test_multiplication() {
+    let source = r#"
+fn main() -> i64 {
+    return 6 * 7;
+}
+"#;
+    assert_eq!(run_interpreter(source), 42);
+    assert_eq!(run_native(source), 42);
+}
+
+#[test]
+fn test_multiplication_with_zero() {
+    let source = r#"
+fn main() -> i64 {
+    return 42 * 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
+#[test]
+fn test_division() {
+    let source = r#"
+fn main() -> i64 {
+    return 42 / 6;
+}
+"#;
+    assert_eq!(run_interpreter(source), 7);
+    assert_eq!(run_native(source), 7);
+}
+
+#[test]
+fn test_division_negative() {
+    let source = r#"
+fn main() -> i64 {
+    return -42 / 6;
+}
+"#;
+    assert_eq!(run_interpreter(source), -7);
+    assert_eq!(run_native(source), -7);
+}
+
+#[test]
+fn test_remainder() {
+    let source = r#"
+fn main() -> i64 {
+    return 10 % 3;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_remainder_negative_dividend() {
+    let source = r#"
+fn main() -> i64 {
+    return -10 % 3;
+}
+"#;
+    assert_eq!(run_interpreter(source), -1);
+    assert_eq!(run_native(source), -1);
+}
+
+#[test]
+fn test_not_equal_comparison_true() {
+    let source = r#"
+fn main() -> i64 {
+    if 5 != 3 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_not_equal_comparison_false() {
+    let source = r#"
+fn main() -> i64 {
+    if 5 != 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
+#[test]
+fn test_less_than_or_equal_true() {
+    let source = r#"
+fn main() -> i64 {
+    if 3 <= 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_less_than_or_equal_equal() {
+    let source = r#"
+fn main() -> i64 {
+    if 5 <= 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_less_than_or_equal_false() {
+    let source = r#"
+fn main() -> i64 {
+    if 7 <= 3 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
+#[test]
+fn test_greater_than_or_equal_true() {
+    let source = r#"
+fn main() -> i64 {
+    if 7 >= 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_greater_than_or_equal_equal() {
+    let source = r#"
+fn main() -> i64 {
+    if 5 >= 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_greater_than_or_equal_false() {
+    let source = r#"
+fn main() -> i64 {
+    if 3 >= 7 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
+#[test]
+fn test_greater_than_direct_true() {
+    let source = r#"
+fn main() -> i64 {
+    if 7 > 5 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 1);
+    assert_eq!(run_native(source), 1);
+}
+
+#[test]
+fn test_greater_than_direct_false() {
+    let source = r#"
+fn main() -> i64 {
+    if 3 > 7 {
+        return 1;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(run_interpreter(source), 0);
+    assert_eq!(run_native(source), 0);
+}
+
 /// Runs a source program that reads `fixture` via `read_file_len` /
 /// `read_file_byte`, through both the interpreter and native backends,
 /// asserting interpreter/native agreement. The fixture path is embedded in
