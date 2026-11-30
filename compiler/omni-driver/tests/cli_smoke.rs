@@ -535,7 +535,7 @@ fn test_native_names_agrees_with_interpreter_on_real_source() {
 
 #[test]
 fn test_native_parser_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("parser", 195014);
+    assert_self_host_component_agrees("parser", 125490);
 }
 
 #[test]

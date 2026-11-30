@@ -217,9 +217,15 @@ fn advance_src(pos: i64) -> i64 {
     return next_token_src(pos);
 }
 
-/// Consume the next token if it matches `kind` (source mode).
+/// Consume the next token if it matches `kind` (source or token-stream mode).
 /// Returns encoded: (matched ? 1 : 0) * 1000000 + new_pos.
-fn match_kind_src(pos: i64, kind: i64) -> i64 {
+fn match_kind_src(pos: i64, src_len: i64, stream_mode: bool, kind: i64) -> i64 {
+    if stream_mode {
+        if peek_stream(pos, src_len) == kind {
+            return 1 * pos_mod() + (pos + 1);
+        }
+        return 0 * pos_mod() + pos;
+    }
     let r: i64 = peek_src(pos);
     let k: i64 = r / pos_mod();
     let mut advanced: i64 = pos;
@@ -310,7 +316,7 @@ fn parse_primary(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         if stream_mode {
             p4 = p3 + 1;
         } else {
-            let m: i64 = match_kind_src(p3, 21);
+            let m: i64 = match_kind_src(p3, src_len, false, 21);
             p4 = m % pos_mod();
         }
         return ((3000 + e) % pos_mod()) * pos_mod() + p4; // Parenthesized
@@ -351,7 +357,7 @@ fn parse_primary(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         if stream_mode {
             p4 = p3 + 1;
         } else {
-            let m: i64 = match_kind_src(p3, 23);
+            let m: i64 = match_kind_src(p3, src_len, false, 23);
             p4 = m % pos_mod();
         }
         return ((4000 + h) % pos_mod()) * pos_mod() + p4; // Block
@@ -454,14 +460,14 @@ fn parse_stmt(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         } else {
             p2 = advance_src(pos) % pos_mod();
         } // 'let'
-        let r2: i64 = match_kind_src(p2, 1); // ident
+        let r2: i64 = match_kind_src(p2, src_len, stream_mode, 1); // ident
         let p3: i64 = r2 % pos_mod();
-        let r3: i64 = match_kind_src(p3, 15); // '='
+        let r3: i64 = match_kind_src(p3, src_len, stream_mode, 15); // '='
         let p4: i64 = r3 % pos_mod();
         let r4: i64 = parse_expr(p4, src_len, stream_mode);
         let e: i64 = r4 / pos_mod();
         let p5: i64 = r4 % pos_mod();
-        let r5: i64 = match_kind_src(p5, 17); // ';'
+        let r5: i64 = match_kind_src(p5, src_len, stream_mode, 17); // ';'
         let p6: i64 = r5 % pos_mod();
         return ((7000 + e) % pos_mod()) * pos_mod() + p6;
     }
@@ -483,11 +489,11 @@ fn parse_stmt(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             let r3: i64 = parse_expr(p2, src_len, stream_mode);
             let e: i64 = r3 / pos_mod();
             let p3: i64 = r3 % pos_mod();
-            let r4: i64 = match_kind_src(p3, 17); // ';'
+            let r4: i64 = match_kind_src(p3, src_len, stream_mode, 17); // ';'
             let p4: i64 = r4 % pos_mod();
             return ((7100 + e) % pos_mod()) * pos_mod() + p4;
         }
-        let r3: i64 = match_kind_src(p2, 17); // ';'
+        let r3: i64 = match_kind_src(p2, src_len, stream_mode, 17); // ';'
         let p3: i64 = r3 % pos_mod();
         return 7100 * pos_mod() + p3;
     }
@@ -513,7 +519,7 @@ fn parse_stmt(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k2 = r4 / pos_mod();
         }
         if k2 == 9 { // else
-            let r4: i64 = match_kind_src(p4, 9);
+            let r4: i64 = match_kind_src(p4, src_len, stream_mode, 9);
             let p5: i64 = r4 % pos_mod();
             let r5: i64 = parse_stmt(p5, src_len, stream_mode);
             let else_b: i64 = r5 / pos_mod();
@@ -573,7 +579,7 @@ fn parse_stmt(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         if stream_mode {
             p4 = p3 + 1;
         } else {
-            let m: i64 = match_kind_src(p3, 23);
+            let m: i64 = match_kind_src(p3, src_len, false, 23);
             p4 = m % pos_mod();
         }
         return ((8000 + h) % pos_mod()) * pos_mod() + p4;
@@ -582,7 +588,7 @@ fn parse_stmt(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
     let r2: i64 = parse_expr(pos, src_len, stream_mode);
     let e: i64 = r2 / pos_mod();
     let p2: i64 = r2 % pos_mod();
-    let r3: i64 = match_kind_src(p2, 17); // ';'
+    let r3: i64 = match_kind_src(p2, src_len, stream_mode, 17); // ';'
     let p3: i64 = r3 % pos_mod();
     return ((7400 + e) % pos_mod()) * pos_mod() + p3;
 }
@@ -590,11 +596,11 @@ fn parse_stmt(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
 /// Parse a single parameter: [mut] ident : type.
 /// Returns encoded result * 1000000 + new_pos.
 fn parse_param(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
-    let r1: i64 = match_kind_src(pos, 5); // optional 'mut'
+    let r1: i64 = match_kind_src(pos, src_len, stream_mode, 5); // optional 'mut'
     let p1: i64 = r1 % pos_mod();
-    let r2: i64 = match_kind_src(p1, 1); // ident
+    let r2: i64 = match_kind_src(p1, src_len, stream_mode, 1); // ident
     let p2: i64 = r2 % pos_mod();
-    let r3: i64 = match_kind_src(p2, 18); // ':'
+    let r3: i64 = match_kind_src(p2, src_len, stream_mode, 18); // ':'
     let p3: i64 = r3 % pos_mod();
     let mut k2: i64 = 0;
     if stream_mode {
@@ -604,7 +610,7 @@ fn parse_param(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         k2 = r4 / pos_mod();
     }
     if k2 == 1 {
-        let r4: i64 = match_kind_src(p3, 1);
+        let r4: i64 = match_kind_src(p3, src_len, stream_mode, 1);
         return r4; // type name consumed
     }
     return 0 * pos_mod() + p3;
@@ -613,7 +619,7 @@ fn parse_param(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
 /// Parse a parameter list: '(' [param {',' param}] ')'.
 /// Returns count * 1000000 + new_pos.
 fn parse_params(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
-    let r1: i64 = match_kind_src(pos, 20); // '('
+    let r1: i64 = match_kind_src(pos, src_len, stream_mode, 20); // '('
     let p1: i64 = r1 % pos_mod();
     let mut count: i64 = 0;
     let mut p2: i64 = p1;
@@ -636,7 +642,7 @@ fn parse_params(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k3 = r / pos_mod();
         }
         if k3 == 26 { // ','
-            let r4: i64 = match_kind_src(p2, 26);
+            let r4: i64 = match_kind_src(p2, src_len, stream_mode, 26);
             p2 = r4 % pos_mod();
         }
         if stream_mode {
@@ -646,7 +652,7 @@ fn parse_params(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k2 = r / pos_mod();
         }
     }
-    let r4: i64 = match_kind_src(p2, 21); // ')'
+    let r4: i64 = match_kind_src(p2, src_len, stream_mode, 21); // ')'
     let p3: i64 = r4 % pos_mod();
     return count * pos_mod() + p3;
 }
@@ -660,7 +666,7 @@ fn parse_fn(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
     } else {
         p1 = advance_src(pos) % pos_mod();
     } // 'fn'
-    let r1: i64 = match_kind_src(p1, 1); // ident
+    let r1: i64 = match_kind_src(p1, src_len, stream_mode, 1); // ident
     let p2: i64 = r1 % pos_mod();
     let r2: i64 = parse_params(p2, src_len, stream_mode);
     let pc: i64 = r2 / pos_mod();
@@ -674,7 +680,7 @@ fn parse_fn(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         k2 = r / pos_mod();
     }
     if k2 == 19 { // '->'
-        let r3: i64 = match_kind_src(p3, 19);
+        let r3: i64 = match_kind_src(p3, src_len, stream_mode, 19);
         let p4: i64 = r3 % pos_mod();
         let mut k3: i64 = 0;
         if stream_mode {
@@ -684,7 +690,7 @@ fn parse_fn(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k3 = r / pos_mod();
         }
         if k3 == 1 {
-            let r4: i64 = match_kind_src(p4, 1);
+            let r4: i64 = match_kind_src(p4, src_len, stream_mode, 1);
             p3 = r4 % pos_mod();
         }
     }
@@ -703,9 +709,9 @@ fn parse_struct(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
     } else {
         p1 = advance_src(pos) % pos_mod();
     } // 'struct'
-    let r1: i64 = match_kind_src(p1, 1); // ident
+    let r1: i64 = match_kind_src(p1, src_len, stream_mode, 1); // ident
     let p2: i64 = r1 % pos_mod();
-    let r2: i64 = match_kind_src(p2, 22); // '{'
+    let r2: i64 = match_kind_src(p2, src_len, stream_mode, 22); // '{'
     let p3: i64 = r2 % pos_mod();
     let mut count: i64 = 0;
     let mut p4: i64 = p3;
@@ -717,14 +723,14 @@ fn parse_struct(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
         k2 = r / pos_mod();
     }
     while k2 != 23 && k2 != 0 {
-        let r3: i64 = match_kind_src(p4, 1); // field name
+        let r3: i64 = match_kind_src(p4, src_len, stream_mode, 1); // field name
         let new_p4: i64 = r3 % pos_mod();
         if new_p4 <= p4 {
             p4 = p4 + 1; // skip unparseable token to avoid infinite loop
         } else {
             p4 = new_p4;
         }
-        let r4: i64 = match_kind_src(p4, 18); // ':'
+        let r4: i64 = match_kind_src(p4, src_len, stream_mode, 18); // ':'
         p4 = r4 % pos_mod();
         let mut k3: i64 = 0;
         if stream_mode {
@@ -734,7 +740,7 @@ fn parse_struct(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k3 = r / pos_mod();
         }
         if k3 == 1 {
-            let r5: i64 = match_kind_src(p4, 1);
+            let r5: i64 = match_kind_src(p4, src_len, stream_mode, 1);
             p4 = r5 % pos_mod();
         }
         count = count + 1;
@@ -746,7 +752,7 @@ fn parse_struct(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k4 = r / pos_mod();
         }
         if k4 == 26 { // ','
-            let r5: i64 = match_kind_src(p4, 26);
+            let r5: i64 = match_kind_src(p4, src_len, stream_mode, 26);
             p4 = r5 % pos_mod();
         }
         if stream_mode {
@@ -756,7 +762,7 @@ fn parse_struct(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             k2 = r / pos_mod();
         }
     }
-    let r5: i64 = match_kind_src(p4, 23); // '}'
+    let r5: i64 = match_kind_src(p4, src_len, stream_mode, 23); // '}'
     let p5: i64 = r5 % pos_mod();
     return (20000 + count) * pos_mod() + p5;
 }
