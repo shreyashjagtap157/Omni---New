@@ -205,20 +205,21 @@ jobs:
                   return (int(match.group(1)), match.group(2)) if match else (None, None)
 
               verified, verified_listing = summary_row("Verified")
+              pending, _ = summary_row("Pending")
               partial, _ = summary_row("Partial")
               accepted, _ = summary_row("Accepted")
               blocked, _ = summary_row("Blocked")
               total, _ = summary_row(r"\*\*Total\*\*", r"\*\*(\d+)\*\*")
-              if None in (verified, partial, accepted, blocked, total) or verified_listing is None:
+              if None in (verified, pending, partial, accepted, blocked, total) or verified_listing is None:
                   blockers.append("Inventory summary could not be parsed from its declared table.")
               else:
                   if total != 26:
                       blockers.append(f"Inventory declares {total} mandatory items, expected 26.")
-                  if (verified, partial, accepted, blocked) != (26, 0, 0, 0):
+                  if (verified, pending, partial, accepted, blocked) != (26, 0, 0, 0, 0):
                       blockers.append(
-                          f"Inventory is {verified} Verified / {partial} Partial / "
-                          f"{accepted} Accepted / {blocked} Blocked / {total} Total; "
-                          "gate requires 26/0/0/0."
+                          f"Inventory is {verified} Verified / {pending} Pending / "
+                          f"{partial} Partial / {accepted} Accepted / {blocked} Blocked / "
+                          f"{total} Total; gate requires 26/0/0/0/0."
                       )
 
                   # Expand the summary IDs (including ranges such as COMP-001–017)
@@ -273,10 +274,11 @@ jobs:
                           f"missing detail rows={missing_rows}; "
                           f"unlisted detail rows={unlisted_rows}."
                       )
-                  if len(summary_ids) + partial + accepted + blocked != total:
+                  if len(summary_ids) + pending + partial + accepted + blocked != total:
                       blockers.append(
-                          "Verified ID listing + Partial + Accepted + Blocked does not equal "
-                          f"the declared total ({len(summary_ids)} + {partial} + "
+                          "Verified ID listing + Pending + Partial + Accepted + Blocked "
+                          "does not equal the declared total "
+                          f"({len(summary_ids)} + {pending} + {partial} + "
                           f"{accepted} + {blocked} != {total})."
                       )
           else:
