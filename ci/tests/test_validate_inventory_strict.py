@@ -172,7 +172,11 @@ class StrictInventoryTests(unittest.TestCase):
         result = VALIDATOR.validate_inventory(ROOT / "IMPLEMENTATION_INVENTORY.md", ROOT)
         self.assertFalse(result["all_verified"])
         self.assertEqual(result["mandatory_total"], 26)
-        self.assertEqual(result["verified_count"], 23)
+        self.assertEqual(
+            result["verified_count"],
+            23,
+            f"{VALIDATOR.render_report(result)}\nVerified IDs: {result['verified_ids']}",
+        )
         self.assertEqual(result["partial_ids"], [])
         self.assertEqual(result["pending_ids"], ["COMP-020"])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
