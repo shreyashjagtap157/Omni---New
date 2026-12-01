@@ -29,7 +29,7 @@ def make_inventory(status_overrides: dict[str, str] | None = None) -> str:
 
     counts = {
         status: sum(statuses[item_id] == status for item_id in VALIDATOR.EXPECTED_GATE_IDS)
-        for status in ("Verified", "Partial", "Accepted", "Blocked")
+        for status in ("Verified", "Pending", "Partial", "Accepted", "Blocked")
     }
     verified_listing = ", ".join(
         sorted(item_id for item_id in VALIDATOR.EXPECTED_GATE_IDS if statuses[item_id] == "Verified")
@@ -44,6 +44,7 @@ def make_inventory(status_overrides: dict[str, str] | None = None) -> str:
         )
 
     verified_rows = rows_for("Verified", "Verified")
+    pending_rows = rows_for("Pending", "Pending")
     partial_rows = rows_for("Partial", "Partial")
     accepted_rows = rows_for("Accepted", "Accepted")
     blocked_rows = rows_for("Blocked", "Blocked")
@@ -62,6 +63,7 @@ def make_inventory(status_overrides: dict[str, str] | None = None) -> str:
 | Category | Count | Items |
 |---|---:|---|
 | Verified | {counts['Verified']} | {verified_listing} |
+| Pending | {counts['Pending']} | |
 | Partial | {counts['Partial']} | |
 | Accepted | {counts['Accepted']} | |
 | Blocked | {counts['Blocked']} | |
@@ -72,6 +74,12 @@ def make_inventory(status_overrides: dict[str, str] | None = None) -> str:
 | ID | Item | Path | Evidence | Status |
 |---|---|---|---|---|
 {verified_rows}
+
+## Pending Items
+
+| ID | Item | Path | Status | Notes |
+|---|---|---|---|---|
+{pending_rows}
 
 ## Partial Items
 
@@ -132,6 +140,7 @@ class StrictInventoryTests(unittest.TestCase):
         self.assertFalse(result["all_verified"])
         self.assertEqual(result["verified_count"], 22)
         self.assertEqual(result["partial_ids"], ["COMP-019", "COMP-020"])
+        self.assertEqual(result["pending_ids"], [])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
         self.assertEqual(result["blocked_ids"], ["INST-002"])
 
@@ -163,11 +172,19 @@ class StrictInventoryTests(unittest.TestCase):
         result = VALIDATOR.validate_inventory(ROOT / "IMPLEMENTATION_INVENTORY.md", ROOT)
         self.assertFalse(result["all_verified"])
         self.assertEqual(result["mandatory_total"], 26)
-        self.assertEqual(result["verified_count"], 22)
-        self.assertEqual(result["partial_ids"], ["COMP-019", "COMP-020"])
+        self.assertEqual(
+            result["verified_count"],
+            23,
+            f"{VALIDATOR.render_report(result)}\nVerified IDs: {result['verified_ids']}",
+        )
+        self.assertEqual(result["partial_ids"], [])
+        self.assertEqual(result["pending_ids"], ["COMP-020"])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
         self.assertEqual(result["blocked_ids"], ["INST-002"])
-        self.assertTrue(any("COMP-019 source evidence is not substantiated" in error for error in result["errors"]))
+        self.assertFalse(
+            any("COMP-019 source evidence" in error for error in result["errors"]),
+            VALIDATOR.render_report(result),
+        )
 
     def test_comp019_placeholder_sources_are_not_substantiated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

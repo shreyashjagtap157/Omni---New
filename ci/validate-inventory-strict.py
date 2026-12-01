@@ -26,7 +26,7 @@ EXPECTED_GATE_IDS = {
 }
 EXCLUDED_IDS = {"COMP-017", "COMP-018"}
 EXPECTED_TOTAL = 26
-VALID_STATUSES = {"Verified", "Partial", "Accepted", "Blocked"}
+VALID_STATUSES = {"Verified", "Pending", "Partial", "Accepted", "Blocked"}
 
 
 def _table_cells(line: str) -> list[str]:
@@ -82,7 +82,7 @@ def parse_summary(content: str) -> tuple[dict[str, int], str, list[str]]:
             continue
         label = cells[0].replace("*", "").strip()
         value = cells[1].replace("*", "").strip()
-        if label in {"Verified", "Partial", "Accepted", "Blocked", "Total"}:
+        if label in {"Verified", "Pending", "Partial", "Accepted", "Blocked", "Total"}:
             try:
                 counts[label] = int(value)
             except ValueError:
@@ -90,7 +90,7 @@ def parse_summary(content: str) -> tuple[dict[str, int], str, list[str]]:
         if label == "Verified" and len(cells) >= 3:
             verified_listing = cells[2]
 
-    for name in ("Verified", "Partial", "Accepted", "Blocked", "Total"):
+    for name in ("Verified", "Pending", "Partial", "Accepted", "Blocked", "Total"): 
         if name not in counts:
             errors.append(f"Summary is missing the {name} count.")
     if not verified_listing:
@@ -186,7 +186,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
             errors.append(f"{item_id} must have exclusion status {expected_status!r}.")
 
     actual_counts = Counter(records.get(item_id) for item_id in EXPECTED_GATE_IDS)
-    for label in ("Verified", "Partial", "Accepted", "Blocked"):
+    for label in ("Verified", "Pending", "Partial", "Accepted", "Blocked"): 
         actual = actual_counts.get(label, 0)
         if summary_counts.get(label) != actual:
             errors.append(f"Summary {label} count is {summary_counts.get(label)!r}; records contain {actual}.")
@@ -207,6 +207,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
 
     detail_sections = (
         ("Verified", "## Verified Items"),
+        ("Pending", "## Pending Items"),
         ("Partial", "## Partial Items"),
         ("Accepted", "## Accepted Items"),
         ("Blocked", "## Blocked Items"),
@@ -232,6 +233,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
     verified_ids = sorted(actual_verified)
     accepted_ids = sorted(i for i in EXPECTED_GATE_IDS if records.get(i) == "Accepted")
     blocked_ids = sorted(i for i in EXPECTED_GATE_IDS if records.get(i) == "Blocked")
+    pending_ids = sorted(i for i in EXPECTED_GATE_IDS if records.get(i) == "Pending")
     partial_ids = sorted(i for i in EXPECTED_GATE_IDS if records.get(i) == "Partial")
     all_verified = (
         not errors
@@ -239,6 +241,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
         and not accepted_ids
         and not blocked_ids
         and not partial_ids
+        and not pending_ids
         and present_records == expected_records
     )
     return {
@@ -249,6 +252,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
         "accepted_ids": accepted_ids,
         "blocked_ids": blocked_ids,
         "partial_ids": partial_ids,
+        "pending_ids": pending_ids,
         "excluded_ids": sorted(EXCLUDED_IDS),
         "errors": errors,
     }
@@ -261,6 +265,7 @@ def render_report(result: dict[str, Any]) -> str:
         f"Verified: {result['verified_count']}",
         f"Accepted: {result['accepted_ids']}",
         f"Blocked: {result['blocked_ids']}",
+        f"Pending: {result['pending_ids']}",
         f"Partial: {result['partial_ids']}",
         f"Excluded (not counted): {result['excluded_ids']}",
         "",

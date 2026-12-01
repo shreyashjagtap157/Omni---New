@@ -498,7 +498,16 @@ fn compile_mir_program(
 ) -> Result<Vec<u8>, String> {
     let mut flag_builder = settings::builder();
     flag_builder.set("opt_level", "speed").map_err(|e| e.to_string())?;
-    flag_builder.set("is_pic", "false").map_err(|e| e.to_string())?;
+
+    // Mach-O on macOS rejects absolute text relocations in linked executables.
+    // Ask Cranelift for position-independent code on Apple hosts so function
+    // addresses (including indirect-call targets) use linkable relocations.
+    // Other host targets retain the existing relocation policy until their
+    // object-format requirements are qualified independently.
+    flag_builder
+        .set("is_pic", if cfg!(target_vendor = "apple") { "true" } else { "false" })
+        .map_err(|e| e.to_string())?;
+
     let isa = cranelift_codegen::isa::lookup(Triple::host())
         .map_err(|e| format!("Target ISA error: {}", e))?
         .finish(settings::Flags::new(flag_builder))
