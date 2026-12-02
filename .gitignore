@@ -7,6 +7,10 @@
 /bin/
 /TMPDIR
 
+# Native differential-test artifacts produced by driver CLI smoke tests
+/output.o
+/output.provenance.json
+
 # Platform-specific
 # Windows
 /TMPDIR

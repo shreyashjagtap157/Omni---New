@@ -736,6 +736,113 @@ fn test_self_host_lexer_emits_identical_token_streams() {
     assert_self_host_lexer_streams_agree();
 }
 
+/// Block comments (/* ... */ with nesting) are trivia: they must produce no
+/// tokens, so the lexer on a source with block comments must print the same
+/// token-kind stream as the same source with the comments removed, under both
+/// backends (interpreter and native must agree on each).
+#[test]
+fn test_self_host_lexer_skips_block_comments() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let lexer_src = std::fs::read_to_string(&lexer).expect("read self-hosted lexer source");
+    // Insert a nested block comment into a header comment — trivia, no token.
+    let with_comment = lexer_src.replace(
+        "// Comments and whitespace are trivia: scanned but not emitted as tokens.",
+        "// Comments and whitespace are trivia: /* nested /* inner */ outer */ scanned but not emitted as tokens.",
+    );
+    assert_ne!(with_comment, lexer_src, "block comment must be inserted");
+
+    fn run_lexer_source_on(workspace_root: &Path, source: &str, native: bool) -> Vec<i64> {
+        let temp = TempTestDir::new("lexer_block_comment");
+        let path = temp.source("lexer_variant.omni", source);
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg(&path)
+                .current_dir(workspace_root)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "lexer must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut ints = extract_all_ints(&String::from_utf8_lossy(&output.stdout));
+            assert!(!ints.is_empty(), "lexer must print a token stream");
+            ints.pop(); // drop trailing "Exit code: N" from interpreter
+            return ints;
+        }
+
+        // Native: compile to object, link with cc, run the executable.
+        let object = temp.path().join("lexer.o");
+        let executable = temp.path().join("lexer");
+        let native_output = Command::new(DRIVER)
+            .arg("--native")
+            .arg("--output")
+            .arg(&object)
+            .arg(&path)
+            .current_dir(workspace_root)
+            .output()
+            .expect("driver must be launchable");
+        assert!(
+            native_output.status.success(),
+            "native lexer compilation must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&native_output.stdout),
+            String::from_utf8_lossy(&native_output.stderr)
+        );
+        let link_status = Command::new("cc")
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("system C linker is required for native differential execution");
+        assert!(link_status.success(), "native lexer link failed");
+        let run = Command::new(&executable).output().expect("native lexer must run");
+        assert!(
+            run.status.success(),
+            "native lexer execution must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let ints = extract_all_ints(&String::from_utf8_lossy(&run.stdout));
+        assert!(!ints.is_empty(), "lexer must print a token stream");
+        ints
+    }
+
+    // Extract token kinds only (every third int: kind, start, length triples).
+    let kinds = |ints: &Vec<i64>| ints.iter().step_by(3).copied().collect::<Vec<i64>>();
+
+    // Interpreter: source with block comments == source without (trivia).
+    let clean_interp = run_lexer_source_on(&workspace_root, &lexer_src, false);
+    let commented_interp = run_lexer_source_on(&workspace_root, &with_comment, false);
+    assert_eq!(
+        kinds(&commented_interp),
+        kinds(&clean_interp),
+        "block comments must be trivia under the interpreter"
+    );
+
+    // Native: source with block comments == source without (trivia).
+    let clean_native = run_lexer_source_on(&workspace_root, &lexer_src, true);
+    let commented_native = run_lexer_source_on(&workspace_root, &with_comment, true);
+    assert_eq!(
+        kinds(&commented_native),
+        kinds(&clean_native),
+        "block comments must be trivia under the native backend"
+    );
+
+    // Backend agreement on each variant.
+    assert_eq!(
+        kinds(&clean_native),
+        kinds(&clean_interp),
+        "interpreter/native must agree on clean lexer"
+    );
+    assert_eq!(
+        kinds(&commented_native),
+        kinds(&commented_interp),
+        "interpreter/native must agree on commented lexer"
+    );
+}
+
 #[test]
 fn test_native_names_agrees_with_interpreter_on_real_source() {
     assert_self_host_component_agrees("names", 2550016);
@@ -743,7 +850,7 @@ fn test_native_names_agrees_with_interpreter_on_real_source() {
 
 #[test]
 fn test_native_parser_agrees_with_interpreter_on_real_source() {
-    assert_self_host_component_agrees("parser", 125490);
+    assert_self_host_component_agrees("parser", 462602);
 }
 
 #[test]

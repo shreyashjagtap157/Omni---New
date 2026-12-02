@@ -85,6 +85,25 @@ fn skip_line_comment(cursor: i64) -> i64 {
     return cursor;
 }
 
+/// Skip a block comment (/* ... */ with nesting). Returns position after the
+/// closing */, or past EOF if the comment is unterminated.
+fn skip_block_comment(cursor: i64) -> i64 {
+    let mut depth = 1;
+    while cursor < input_len() && depth > 0 {
+        let b = input_byte(cursor);
+        if b == 47 && cursor + 1 < input_len() && input_byte(cursor + 1) == 42 {
+            depth += 1;
+            cursor += 2;
+        } else if b == 42 && cursor + 1 < input_len() && input_byte(cursor + 1) == 47 {
+            depth -= 1;
+            cursor += 2;
+        } else {
+            cursor += 1;
+        }
+    }
+    return cursor;
+}
+
 fn main() -> i64 {
     let mut cursor = 0;
     let mut start = 0;
@@ -101,6 +120,12 @@ fn main() -> i64 {
         // Line comment: // ... to end of line.
         if b == 47 && cursor + 1 < input_len() && input_byte(cursor + 1) == 47 {
             cursor = skip_line_comment(cursor + 2);
+            continue;
+        }
+
+        // Block comment: /* ... */ (nesting supported).
+        if b == 47 && cursor + 1 < input_len() && input_byte(cursor + 1) == 42 {
+            cursor = skip_block_comment(cursor + 2);
             continue;
         }
 
