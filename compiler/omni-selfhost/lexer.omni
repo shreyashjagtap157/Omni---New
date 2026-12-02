@@ -20,9 +20,10 @@
 //   37: |         38: ||
 //   39: StringLiteral
 //   40: CharLiteral
+//   41: FloatLiteral
 //
 // Comments and whitespace are trivia: scanned but not emitted as tokens.
-// String and char literal support are both implemented for Stage 1.
+// String, char, and float literal support are all implemented for Stage 1.
 
 fn is_space(b: i64) -> bool {
     return b == 32 || b == 9 || b == 10 || b == 13;
@@ -144,6 +145,42 @@ fn scan_char(cursor: i64) -> i64 {
     return c; // unterminated: consumed to EOF
 }
 
+/// Scan the rest of a decimal float literal starting at the decimal point.
+/// Assumes cursor points at '.' which is followed by a fraction digit.
+/// Handles optional exponent (e/E [+/-] digit+) and suffix (f16/f32/f64/f128).
+/// Returns position just past the literal.
+fn scan_float(cursor: i64) -> i64 {
+    let mut c = cursor + 1; // skip '.', first fraction digit already confirmed
+    while c < input_len() && is_digit(input_byte(c)) {
+        c += 1;
+    }
+    // Exponent: e/E [+/-] digit+
+    if c < input_len() && (input_byte(c) == 101 || input_byte(c) == 69) {
+        let mut e = c + 1;
+        if e < input_len() && (input_byte(e) == 43 || input_byte(e) == 45) {
+            e += 1;
+        }
+        if e < input_len() && is_digit(input_byte(e)) {
+            c = e + 1;
+            while c < input_len() && is_digit(input_byte(c)) {
+                c += 1;
+            }
+        }
+    }
+    // Suffix: f16, f32, f64, f128.
+    c += float_suffix_len(c);
+    return c;
+}
+
+/// Return the length of a float suffix at position c (0 if none).
+fn float_suffix_len(c: i64) -> i64 {
+    if c + 3 <= input_len() && input_byte(c) == 102 && input_byte(c + 1) == 49 && input_byte(c + 2) == 50 { return 3; } // f16
+    if c + 3 <= input_len() && input_byte(c) == 102 && input_byte(c + 1) == 51 && input_byte(c + 2) == 50 { return 3; } // f32
+    if c + 3 <= input_len() && input_byte(c) == 102 && input_byte(c + 1) == 54 && input_byte(c + 2) == 52 { return 3; } // f64
+    if c + 4 <= input_len() && input_byte(c) == 102 && input_byte(c + 1) == 49 && input_byte(c + 2) == 50 && input_byte(c + 3) == 56 { return 4; } // f128
+    return 0;
+}
+
 fn main() -> i64 {
     let mut cursor = 0;
     let mut start = 0;
@@ -182,10 +219,19 @@ fn main() -> i64 {
             continue;
         }
 
-        // Integer literal.
+        // Integer literal or float literal.
         if is_digit(b) {
             while cursor < input_len() && is_digit(input_byte(cursor)) {
                 cursor += 1;
+            }
+            // Float literal: digits '.' digits [exponent] [suffix].
+            if cursor < input_len() && input_byte(cursor) == 46 && cursor + 1 < input_len() && is_digit(input_byte(cursor + 1)) {
+                let end = scan_float(cursor);
+                print_int(41);
+                print_int(start);
+                print_int(end - start);
+                cursor = end;
+                continue;
             }
             print_int(2);
             print_int(start);

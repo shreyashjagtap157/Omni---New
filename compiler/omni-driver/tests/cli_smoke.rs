@@ -1049,6 +1049,109 @@ fn test_self_host_lexer_scans_char_literals() {
     );
 }
 
+/// Float literals ("3.14", "1e5", "2.5f64", etc.) are scanned as kind-41
+/// FloatLiteral tokens under both backends, and interpreter/native agree on
+/// the emitted token kinds.
+#[test]
+fn test_self_host_lexer_scans_float_literals() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let lexer_src = std::fs::read_to_string(&lexer).expect("read self-hosted lexer source");
+    // Insert a float literal expression statement into main() — the self-hosted
+    // lexer scans its own source bytes and must emit kind 41 for it.
+    let with_float = lexer_src.replace(
+        "    let mut cursor = 0;\n    let mut start = 0;\n",
+        "    let mut cursor = 0;\n    let mut start = 0;\n    3.14;\n",
+    );
+    assert_ne!(with_float, lexer_src, "float literal must be inserted");
+
+    fn run_lexer_source_on(workspace_root: &Path, source: &str, native: bool) -> Vec<i64> {
+        let temp = TempTestDir::new("lexer_float_literal");
+        let path = temp.source("lexer_float.omni", source);
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg(&path)
+                .current_dir(workspace_root)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "lexer must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut ints = extract_all_ints(&String::from_utf8_lossy(&output.stdout));
+            assert!(!ints.is_empty(), "lexer must print a token stream");
+            ints.pop(); // drop trailing "Exit code: N" from interpreter
+            return ints;
+        }
+
+        let object = temp.path().join("lexer.o");
+        let executable = temp.path().join("lexer");
+        let native_output = Command::new(DRIVER)
+            .arg("--native")
+            .arg("--output")
+            .arg(&object)
+            .arg(&path)
+            .current_dir(workspace_root)
+            .output()
+            .expect("driver must be launchable");
+        assert!(
+            native_output.status.success(),
+            "native lexer compilation must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&native_output.stdout),
+            String::from_utf8_lossy(&native_output.stderr)
+        );
+        let link_status = Command::new("cc")
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("system C linker is required for native differential execution");
+        assert!(link_status.success(), "native lexer link failed");
+        let run = Command::new(&executable).output().expect("native lexer must run");
+        assert!(
+            run.status.success(),
+            "native lexer execution must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let ints = extract_all_ints(&String::from_utf8_lossy(&run.stdout));
+        assert!(!ints.is_empty(), "lexer must print a token stream");
+        ints
+    }
+
+    // Extract token kinds only (every third int: kind, start, length triples).
+    let kinds = |ints: &Vec<i64>| ints.iter().step_by(3).copied().collect::<Vec<i64>>();
+
+    // Interpreter: kind 41 (FloatLiteral) must appear for the inserted float.
+    let clean_interp = run_lexer_source_on(&workspace_root, &lexer_src, false);
+    let float_interp = run_lexer_source_on(&workspace_root, &with_float, false);
+    assert!(
+        !kinds(&clean_interp).contains(&41),
+        "clean lexer source must not emit FloatLiteral kind 41"
+    );
+    assert!(
+        kinds(&float_interp).contains(&41),
+        "interpreter must emit FloatLiteral kind 41 for float literal, got {:?}",
+        kinds(&float_interp)
+    );
+
+    // Native: kind 41 must also appear, and must agree with interpreter.
+    let clean_native = run_lexer_source_on(&workspace_root, &lexer_src, true);
+    let float_native = run_lexer_source_on(&workspace_root, &with_float, true);
+    assert_eq!(
+        kinds(&float_native),
+        kinds(&float_interp),
+        "interpreter/native must agree on float literal token kinds"
+    );
+    assert_eq!(
+        kinds(&clean_native),
+        kinds(&clean_interp),
+        "interpreter/native must agree on clean lexer"
+    );
+}
+
 #[test]
 fn test_native_names_agrees_with_interpreter_on_real_source() {
     assert_self_host_component_agrees("names", 2550016);
@@ -1112,8 +1215,8 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     let token_kinds: Vec<u8> = interp_ints.iter().step_by(3).map(|&n| n as u8).collect();
     assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
     assert!(
-        token_kinds.iter().all(|&k| k <= 40),
-        "every lexer token kind must be a valid lexer kind (0-40), got {:?}",
+        token_kinds.iter().all(|&k| k <= 41),
+        "every lexer token kind must be a valid lexer kind (0-41), got {:?}",
         token_kinds
     );
     std::fs::write(&stream_path, &token_kinds).expect("write token stream");
@@ -1308,8 +1411,8 @@ fn test_self_host_lexer_to_parser_chain_with_string_and_char_literals_agrees() {
     let token_kinds: Vec<u8> = lit_interp.iter().step_by(3).map(|&n| n as u8).collect();
     assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
     assert!(
-        token_kinds.iter().all(|&k| k <= 40),
-        "every lexer token kind must be a valid lexer kind (0-40), got {:?}",
+        token_kinds.iter().all(|&k| k <= 41),
+        "every lexer token kind must be a valid lexer kind (0-41), got {:?}",
         token_kinds
     );
     let stream_path = temp.path().join("token_stream.omni");
