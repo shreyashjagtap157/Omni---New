@@ -1631,6 +1631,47 @@ impl Interpreter {
                             })
                         }
                     }
+                    "input_i64" => {
+                        // Reads 8 little-endian bytes at the given source index
+                        // and returns them as an i64, or 0 when fewer than 8
+                        // bytes remain. Pure effect. Enables chaining multi-byte
+                        // values (e.g. parser output hashes) between self-hosted
+                        // components through the driver's --source-bytes override.
+                        if args.len() == 1 {
+                            if let Value::Int(idx) = &args[0] {
+                                let Ok(idx) = usize::try_from(*idx) else {
+                                    return Err(ExecutionError::InvalidFunctionCall {
+                                        function: name.clone(),
+                                        message: "input_i64 index must be a non-negative integer"
+                                            .to_string(),
+                                    });
+                                };
+                                let value = if idx
+                                    .checked_add(8)
+                                    .is_none_or(|end| end > self.source_bytes.len())
+                                {
+                                    0
+                                } else {
+                                    let bytes: [u8; 8] = self.source_bytes[idx..idx + 8]
+                                        .try_into()
+                                        .expect("slice length is exactly 8");
+                                    i64::from_le_bytes(bytes)
+                                };
+                                Ok(Value::Int(value))
+                            } else {
+                                Err(ExecutionError::InvalidFunctionCall {
+                                    function: name.clone(),
+                                    message: "input_i64 requires an integer index".to_string(),
+                                })
+                            }
+                        } else {
+                            Err(ExecutionError::InvalidFunctionCall {
+                                function: name.clone(),
+                                message: "input_i64 requires exactly 1 argument (index)"
+                                    .to_string(),
+                            })
+                        }
+                    }
                     "read_file_len" => {
                         // Returns the number of bytes in the file at `path`,
                         // or -1 if the file cannot be read. Pure effect.

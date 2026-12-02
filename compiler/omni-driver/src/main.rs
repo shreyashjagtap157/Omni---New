@@ -121,6 +121,16 @@ fn register_input_builtins(checker: &mut omni_types::TypeChecker) {
         body: Expr::Literal(Lit::Int(0)),
     });
     checker.register_fn(GenericFnDef {
+        name: "input_i64".to_string(),
+        type_params: vec![],
+        bounds: vec![],
+        params: vec![("index".to_string(), TypeSpec::Int)],
+        return_type: TypeSpec::Int,
+        effects: EffectRow::pure(),
+        capabilities: vec![],
+        body: Expr::Literal(Lit::Int(0)),
+    });
+    checker.register_fn(GenericFnDef {
         name: "read_file_len".to_string(),
         type_params: vec![],
         bounds: vec![],
@@ -240,7 +250,9 @@ fn lower_to_concrete_program_with_profile(
     let mut resolver = omni_names::Resolver::new(0, 0);
     // Host-provided input builtins are not source-declared, so predeclare them
     // in the global rib so name resolution can bind references to them.
-    for builtin in ["input_len", "input_byte", "read_file_len", "read_file_byte", "print_int"] {
+    for builtin in
+        ["input_len", "input_byte", "input_i64", "read_file_len", "read_file_byte", "print_int"]
+    {
         if let Err(omni_names::ResolveError::ShadowingViolation { .. }) = resolver.declare(builtin)
         {
             // A user-defined name colliding with a builtin is a genuine error;

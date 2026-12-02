@@ -1403,3 +1403,90 @@ fn test_field_read_after_move_of_another_binding_succeeds() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+/// `input_i64(index)` reads 8 little-endian bytes at `index` from the source
+/// bytes (overridden via `--source-bytes`) and returns them as an i64, or 0
+/// when fewer than 8 bytes remain. Verify interpreter and native agree on the
+/// value read at an in-bounds offset, a non-zero offset, and out of bounds.
+#[test]
+fn test_input_i64_reads_little_endian_word_from_source_bytes() {
+    let bytes: Vec<u8> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let expected_at_0 = i64::from_le_bytes([1, 2, 3, 4, 5, 6, 7, 8]);
+    let expected_at_2 = i64::from_le_bytes([3, 4, 5, 6, 7, 8, 9, 10]);
+
+    let temp = TempTestDir::new("input_i64");
+    let fixture = temp.path().join("fixture.bin");
+    std::fs::write(&fixture, &bytes).expect("write fixture bytes");
+
+    let program = "fn main() -> i64 {\n\
+         let v0 = input_i64(0);\n\
+         let v2 = input_i64(2);\n\
+         let vob = input_i64(100);\n\
+         print_int(v0);\n\
+         print_int(v2);\n\
+         print_int(vob);\n\
+         return 0;\n\
+         }\n"
+    .to_string();
+    let source = temp.source("input_i64.omni", &program);
+
+    // Interpreter: --source-bytes overrides the input builtins' source bytes.
+    let interp_output = Command::new(DRIVER)
+        .arg("--source-bytes")
+        .arg(&fixture)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter input_i64 must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let mut interp_ints: Vec<i64> =
+        extract_all_ints(&String::from_utf8_lossy(&interp_output.stdout));
+    interp_ints.pop(); // drop trailing "Exit code: 0"
+    assert_eq!(
+        interp_ints,
+        vec![expected_at_0, expected_at_2, 0],
+        "interpreter input_i64 results mismatch: {:?}",
+        interp_ints
+    );
+
+    // Native: compile with --source-bytes, link, run, compare stdout ints.
+    let object = temp.path().join("input_i64.o");
+    let executable = temp.path().join("input_i64");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg("--source-bytes")
+        .arg(&fixture)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native input_i64 compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native input_i64 link failed");
+    let native_run = Command::new(&executable).output().expect("linked native input_i64 must run");
+    let native_ints: Vec<i64> = extract_all_ints(&String::from_utf8_lossy(&native_run.stdout));
+    assert_eq!(
+        native_ints,
+        vec![expected_at_0, expected_at_2, 0],
+        "native input_i64 results mismatch: {:?}",
+        native_ints
+    );
+    assert_eq!(native_ints, interp_ints, "interpreter and native input_i64 disagree");
+}

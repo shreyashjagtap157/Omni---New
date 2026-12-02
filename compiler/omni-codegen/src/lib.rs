@@ -19,6 +19,7 @@ use target_lexicon::Triple;
 const BUILTIN_PRINT_INT: &str = "print_int";
 const BUILTIN_INPUT_LEN: &str = "input_len";
 const BUILTIN_INPUT_BYTE: &str = "input_byte";
+const BUILTIN_INPUT_I64: &str = "input_i64";
 const BUILTIN_READ_FILE_LEN: &str = "read_file_len";
 const BUILTIN_READ_FILE_BYTE: &str = "read_file_byte";
 
@@ -26,6 +27,7 @@ const BUILTINS: &[&str] = &[
     BUILTIN_PRINT_INT,
     BUILTIN_INPUT_LEN,
     BUILTIN_INPUT_BYTE,
+    BUILTIN_INPUT_I64,
     BUILTIN_READ_FILE_LEN,
     BUILTIN_READ_FILE_BYTE,
 ];
@@ -1798,6 +1800,52 @@ fn emit_builtin_call(
                 let byte_ext = builder.ins().uextend(types::I64, byte);
                 let zero = builder.ins().iconst(types::I64, 0);
                 builder.ins().select(valid, byte_ext, zero)
+            } else {
+                builder.ins().iconst(types::I64, 0)
+            }
+        }
+        BUILTIN_INPUT_I64 => {
+            let [index] = args else {
+                return Err("Codegen error: input_i64 requires exactly 1 argument".into());
+            };
+            let index_val = lower_operand_to_cl(
+                builder,
+                emitter,
+                module,
+                &std::collections::HashMap::new(),
+                index,
+            )?;
+            if let Some(data_id) = builtins.source_data {
+                let source_name_ref =
+                    builder.func.declare_imported_user_function(UserExternalName {
+                        namespace: 1,
+                        index: data_id.as_u32(),
+                    });
+                let gv = builder.func.create_global_value(GlobalValueData::Symbol {
+                    name: ExternalName::user(source_name_ref),
+                    offset: Imm64::new(0),
+                    colocated: true,
+                    tls: false,
+                });
+                let base_ptr = builder.ins().symbol_value(types::I64, gv);
+                let addr = builder.ins().iadd(base_ptr, index_val);
+                // Bounds check matching the interpreter: 0 <= index and
+                // index + 8 <= source_len, otherwise return 0 without trapping.
+                let len_val = builder.ins().iconst(types::I64, builtins.source_len as i64);
+                let in_bounds = builder.ins().icmp(IntCC::SignedLessThan, index_val, len_val);
+                let non_negative =
+                    builder.ins().icmp_imm(IntCC::SignedGreaterThanOrEqual, index_val, 0);
+                let enough_room = builder.ins().icmp_imm(
+                    IntCC::SignedLessThanOrEqual,
+                    index_val,
+                    builtins.source_len as i64 - 8,
+                );
+                let inner = builder.ins().band(in_bounds, non_negative);
+                let valid = builder.ins().band(inner, enough_room);
+                // Load 8 bytes little-endian as a single i64.
+                let word = builder.ins().load(types::I64, MemFlags::trusted(), addr, 0);
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.ins().select(valid, word, zero)
             } else {
                 builder.ins().iconst(types::I64, 0)
             }
