@@ -426,7 +426,6 @@ omni/
 │   ├── omni-audit/
 │   ├── omni-registry/
 │   ├── omni-conform/
-│   ├── omni-bindgen/
 │   └── ...
 │
 ├── conformance/

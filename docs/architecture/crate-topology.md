@@ -226,7 +226,7 @@ bootstrap infrastructure. `tools/*` may use tools/externals but never
 | driver (12) | omni-driver | May invoke any tier |
 | integration (12) | omni-pkg, omni-build, omni-ls, omni-fmt | Post-pipeline tools; consume lower compiler tiers only |
 | compiler infrastructure | omni-stage0 | Bootstrap predicates; no production dependency edges |
-| specification tooling | omni-canon, omni-registry, omni-evidence, omni-conform, omni-audit, omni-topology, omni-bindgen | Leaf-ward specification/repository tools |
+| specification tooling | omni-canon, omni-registry, omni-evidence, omni-conform, omni-audit, omni-topology | Leaf-ward specification/repository tools |
 | spec-infra | omni-canon, omni-registry, omni-evidence, omni-conform, omni-audit, omni-topology | Leaf-ward; may never depend outward on compiler/* |
 
 ---
@@ -234,7 +234,7 @@ bootstrap infrastructure. `tools/*` may use tools/externals but never
 ## Boundaries
 
 - **Specification tools → Compiler:** `omni-canon`, `omni-registry`, `omni-evidence`,
-  `omni-conform`, `omni-audit`, `omni-topology` and `omni-bindgen` must not
+  `omni-conform`, `omni-audit`, `omni-topology` must not
   depend on compiler crates. The compiler-facing formatter `omni-fmt` is an
   explicit post-pipeline integration (tier 12) because it consumes `omni-parse`
   and `omni-syntax`; it must not be treated as specification infrastructure.

@@ -56,7 +56,6 @@ The Omni workspace is composed of 25 packages (18 compiler crates + 7 tooling cr
 - `tools/omni-audit`: Crate and dependency safety auditor.
 - `tools/omni-registry`: Rule registry validator and schema checker.
 - `tools/omni-conform`: Conformance test runner and harness.
-- `tools/omni-bindgen`: Interoperability binding generator.
 - `tools/omni-evidence`: Qualification evidence generator and tracker.
 - `tools/omni-topology`: Workspace dependency topology analyzer.
 

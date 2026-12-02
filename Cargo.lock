@@ -369,10 +369,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "omni-bindgen"
-version = "0.0.0"
-
-[[package]]
 name = "omni-build"
 version = "0.1.0"
 dependencies = [

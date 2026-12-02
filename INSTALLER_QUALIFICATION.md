@@ -24,7 +24,6 @@ The Omni Windows installer (`tools/omni-installer/omni-installer.ps1`) provides 
 │   ├── omni-audit.exe      # Semantic linkage reaper
 │   ├── omni-registry.exe   # Specification registry loader
 │   ├── omni-topology.exe   # Compiler crate topology verifier
-│   └── omni-bindgen.exe    # FFI binding generator
 ├── lib\                    # Runtime and standard library
 │   ├── omni-rt.dll         # Runtime C ABI
 │   └── std\                # Standard library modules

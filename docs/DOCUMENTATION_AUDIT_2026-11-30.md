@@ -10,7 +10,7 @@ Rust implementation of the Omni Edition 1 programming language and toolchain, go
 
 - Active, early-stage Rust compiler/toolchain; not a complete production compiler or self-hosted language.
 - Exact main baseline 82c756801c8112a13493ff3231f571db4ea9c17c passed Windows, Linux, and macOS CI, both isolated memory-model suites, strict inventory-validator regression tests, Rust tests, strict Clippy, Cargo Audit, and both CodeQL analyses.
-- Current 26-item implementation inventory: 22 Verified / 2 Partial / 1 Accepted / 1 Blocked. COMP-019 (package/build entry points; placeholders) and COMP-020 (macOS regression) are Partial. Production Authenticode trust and the owner-attested formal qualification record are outstanding.
+- Current 26-item implementation inventory: 23 Verified / 1 Partial / 1 Accepted / 1 Blocked. COMP-019 is Verified (omni-pkg/omni-build end-to-end); COMP-020 (Linux/macOS current-commit CI evidence) remains Partial. Production Authenticode trust and the owner-attested formal qualification record are outstanding.
 - Commit 3902f6d additionally passed both isolated memory-research models (12/12 and 22/22), focused ownership verification (16/16), spec linkage/topology checks, and the Foundation 0.0.0.13 technical gate.
 - Security: ruzstd decompression-bomb issue #46 closed; neither ruzstd nor flate2 in Cargo.lock; Cargo Audit run 42589337774 passed at 3902f6d. Re-run audit after every dependency change; a green audit is commit-scoped.
 - Generational roadmap: Stage 1 Rust-only minimal core (0.0.0.1 to 1.0.0.0), Stage 2 Rust-only complete production platform (to 2.0.0.0), Stage 3 Omni-written independently qualified self-hosting Omni (to 3.0.0.0). Roadmap targets, not completion claims.

@@ -92,7 +92,6 @@ cargo test -p omni-canon --locked
 cargo test -p omni-audit --locked
 cargo test -p omni-registry --locked
 cargo test -p omni-conform --locked
-cargo test -p omni-bindgen --locked
 cargo test -p omni-evidence --locked
 cargo test -p omni-topology --locked
 ```

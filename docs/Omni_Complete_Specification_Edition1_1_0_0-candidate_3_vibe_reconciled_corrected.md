@@ -6486,7 +6486,6 @@ omni/
 │   ├── omni-fix/
 │   ├── omni-lsp/
 │   ├── omni-debug/
-│   ├── omni-bindgen/
 │   └── omni-test/
 ├── package/
 │   ├── omni-pkg/

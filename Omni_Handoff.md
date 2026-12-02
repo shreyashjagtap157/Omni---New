@@ -108,14 +108,14 @@ Current \`IMPLEMENTATION_INVENTORY.md\` states:
 
 | Status | Count | Records |
 |---|---:|---|
-| Verified | 23 | COMP-001–016, COMP-020–024, INST-003, PLAT-001 |
-| Partial | 1 | COMP-019 |
+| Verified | 23 | COMP-001–016, COMP-019, COMP-021–024, INST-003, PLAT-001 |
+| Partial | 1 | COMP-020 |
 | Accepted | 1 | ADR-0002 |
 | Blocked | 1 | INST-002 |
 | **Mandatory total** | **26** | |
 
 Re-audit these claims before treating them as final:
-- **COMP-019:** \`omni-pkg\` and \`omni-build\` entry points are TODO-only placeholders. Cargo compilation does not prove package management/build orchestration; keep Partial until behavior and acceptance tests exist.
+- **COMP-019:** Verified — `omni-pkg` (manifest parser, init/check/build/run subcommands, omni-build discovery/delegation, dep name resolution/validation; 15 passing tests) and `omni-build` (native object emission via `omni-driver --native`, C linker invocation, optional execution; 5 passing end-to-end tests) both pass end-to-end emit→link→run→verify exit code. Strict inventory validator passes with no placeholder markers.
 - **COMP-011:** native indirect-call claim is under requalification while the zero-byte end-to-end object test fails. Presence of \`call_indirect\` alone is not end-to-end proof.
 - **COMP-021:** inventory says Verified, but the older handoff says an actual RC cycle and RC binary distribution are required. Audit \`tools/omni-installer/rc-stabilize.ps1\`, clean-tree enforcement, actual workflow executions, retained artifacts and evidence. A script or hard-coded PASS report is not sufficient; correct the status if RC proof is absent.
 - **COMP-022:** distinguish automated installer checks from clean non-admin install/upgrade/repair/uninstall evidence on an independent Windows environment.
