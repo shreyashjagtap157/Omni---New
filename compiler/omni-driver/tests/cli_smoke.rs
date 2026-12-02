@@ -227,6 +227,214 @@ fn test_read_file_builtins_read_real_files_from_disk() {
 }
 
 #[test]
+fn test_read_file_len_native_agrees_with_interpreter() {
+    // read_file_len("hello\n") must equal 110 under both interpreter and native backends.
+    let temp = TempTestDir::new("readfile_len");
+    temp.source("fixture.omni", "hello\n");
+
+    let fixture_path = temp.path().join("fixture.omni").display().to_string().replace('\\', "/");
+    let source = format!(
+        "fn main() -> i64 {{\n\
+         let n = read_file_len(\"{}\");\n\
+         return n;\n\
+         }}\n",
+        fixture_path
+    );
+    let program = temp.source("readfile_len.omni", &source);
+    let interp_output = Command::new(DRIVER)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter read_file_len must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    assert!(
+        interp_stdout.contains("Exit code: 6"),
+        "interpreter read_file_len('hello\\n') must be 6, got: {interp_stdout}"
+    );
+
+    let object = temp.path().join("readfile_len.o");
+    let executable = temp.path().join("readfile_len");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native read_file_len compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native read_file_len link failed");
+    let native_run =
+        Command::new(&executable).output().expect("linked native read_file_len must run");
+    let native_code =
+        native_run.status.code().expect("native read_file_len must produce an exit code");
+    assert_eq!(
+        native_code, 6,
+        "native read_file_len('hello\\n') must return exit code 6, got {native_code} (stdout={} stderr={})",
+        String::from_utf8_lossy(&native_run.stdout),
+        String::from_utf8_lossy(&native_run.stderr)
+    );
+}
+
+#[test]
+fn test_read_file_len_single_byte_native_agrees_with_interpreter() {
+    // read_file_len("A") must equal 1 under both backends.
+    let temp = TempTestDir::new("readfile_single");
+    temp.source("fixture.omni", "A");
+
+    let fixture_path = temp.path().join("fixture.omni").display().to_string().replace('\\', "/");
+    let source = format!(
+        "fn main() -> i64 {{\n\
+         let n = read_file_len(\"{}\");\n\
+         return n;\n\
+         }}\n",
+        fixture_path
+    );
+    let program = temp.source("readfile_single.omni", &source);
+    let interp_output = Command::new(DRIVER)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter read_file_len single byte must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    assert!(
+        interp_stdout.contains("Exit code: 1"),
+        "interpreter read_file_len('A') must be 1, got: {interp_stdout}"
+    );
+
+    let object = temp.path().join("readfile_single.o");
+    let executable = temp.path().join("readfile_single");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native read_file_len single byte compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native read_file_len single byte link failed");
+    let native_run = Command::new(&executable)
+        .output()
+        .expect("linked native read_file_len single byte must run");
+    let native_code = native_run
+        .status
+        .code()
+        .expect("native read_file_len single byte must produce an exit code");
+    assert_eq!(
+        native_code, 1,
+        "native read_file_len('A') must return exit code 1, got {native_code} (stdout={} stderr={})",
+        String::from_utf8_lossy(&native_run.stdout),
+        String::from_utf8_lossy(&native_run.stderr)
+    );
+}
+
+#[test]
+fn test_read_file_len_empty_file_native_agrees_with_interpreter() {
+    // read_file_len("") must equal 0 under both backends.
+    let temp = TempTestDir::new("readfile_empty");
+    temp.source("fixture.omni", "");
+
+    let fixture_path = temp.path().join("fixture.omni").display().to_string().replace('\\', "/");
+    let source = format!(
+        "fn main() -> i64 {{\n\
+         let n = read_file_len(\"{}\");\n\
+         return n;\n\
+         }}\n",
+        fixture_path
+    );
+    let program = temp.source("readfile_empty.omni", &source);
+    let interp_output = Command::new(DRIVER)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter read_file_len empty file must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    assert!(
+        interp_stdout.contains("Exit code: 0"),
+        "interpreter read_file_len('') must be 0, got: {interp_stdout}"
+    );
+
+    let object = temp.path().join("readfile_empty.o");
+    let executable = temp.path().join("readfile_empty");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&program)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("Cargo-provided omni-driver executable must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native read_file_len empty file compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native read_file_len empty file link failed");
+    let native_run = Command::new(&executable)
+        .output()
+        .expect("linked native read_file_len empty file must run");
+    let native_code = native_run
+        .status
+        .code()
+        .expect("native read_file_len empty file must produce an exit code");
+    assert_eq!(
+        native_code,
+        0,
+        "native read_file_len('') must return exit code 0, got {native_code} (stdout={} stderr={})",
+        String::from_utf8_lossy(&native_run.stdout),
+        String::from_utf8_lossy(&native_run.stderr)
+    );
+}
+
+#[test]
 fn test_input_driven_lexer_reads_real_source_bytes() {
     // The self-hosted lexer reads real source bytes from the host driver via
     // input_len / input_byte instead of a fixed array. Feed it its own source
