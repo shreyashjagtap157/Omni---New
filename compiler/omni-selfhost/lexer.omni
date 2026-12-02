@@ -19,10 +19,10 @@
 //   33: >=        34: >>          35: &           36: &&
 //   37: |         38: ||
 //   39: StringLiteral
+//   40: CharLiteral
 //
 // Comments and whitespace are trivia: scanned but not emitted as tokens.
-// String literal support is implemented; char literal support remains a known
-// gap tracked for Stage 1 completion.
+// String and char literal support are both implemented for Stage 1.
 
 fn is_space(b: i64) -> bool {
     return b == 32 || b == 9 || b == 10 || b == 13;
@@ -125,6 +125,25 @@ fn scan_string(cursor: i64) -> i64 {
     return c; // unterminated: consumed to EOF
 }
 
+/// Scan a char literal ('...'). Returns the position just past the closing
+/// quote, or past EOF if the char literal is unterminated. Handles escapes
+/// \n \t \r \\ \' \0.
+fn scan_char(cursor: i64) -> i64 {
+    let mut c = cursor + 1; // skip opening quote
+    while c < input_len() {
+        let b = input_byte(c);
+        if b == 39 { // closing quote
+            return c + 1;
+        }
+        if b == 92 { // backslash: skip the escaped character too
+            c += 2;
+        } else {
+            c += 1;
+        }
+    }
+    return c; // unterminated: consumed to EOF
+}
+
 fn main() -> i64 {
     let mut cursor = 0;
     let mut start = 0;
@@ -178,6 +197,16 @@ fn main() -> i64 {
         if b == 34 {
             let end = scan_string(cursor);
             print_int(39);
+            print_int(start);
+            print_int(end - start);
+            cursor = end;
+            continue;
+        }
+
+        // Char literal: '...' with escapes (\n \t \r \\ \' \0).
+        if b == 39 {
+            let end = scan_char(cursor);
+            print_int(40);
             print_int(start);
             print_int(end - start);
             cursor = end;

@@ -946,6 +946,109 @@ fn test_self_host_lexer_scans_string_literals() {
     );
 }
 
+/// Char literals ('...') are scanned as kind-40 CharLiteral tokens under both
+/// backends, and interpreter/native agree on the emitted token kinds.
+#[test]
+fn test_self_host_lexer_scans_char_literals() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let lexer_src = std::fs::read_to_string(&lexer).expect("read self-hosted lexer source");
+    // Insert a char literal expression statement into main() — the Rust
+    // interpreter evaluates and discards it, while the self-hosted lexer
+    // scans its own source bytes and must emit kind 40 for it.
+    let with_char = lexer_src.replace(
+        "    let mut cursor = 0;\n    let mut start = 0;\n",
+        "    let mut cursor = 0;\n    let mut start = 0;\n    'a';\n",
+    );
+    assert_ne!(with_char, lexer_src, "char literal must be inserted");
+
+    fn run_lexer_source_on(workspace_root: &Path, source: &str, native: bool) -> Vec<i64> {
+        let temp = TempTestDir::new("lexer_char_literal");
+        let path = temp.source("lexer_char.omni", source);
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg(&path)
+                .current_dir(workspace_root)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "lexer must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut ints = extract_all_ints(&String::from_utf8_lossy(&output.stdout));
+            assert!(!ints.is_empty(), "lexer must print a token stream");
+            ints.pop(); // drop trailing "Exit code: N" from interpreter
+            return ints;
+        }
+
+        let object = temp.path().join("lexer.o");
+        let executable = temp.path().join("lexer");
+        let native_output = Command::new(DRIVER)
+            .arg("--native")
+            .arg("--output")
+            .arg(&object)
+            .arg(&path)
+            .current_dir(workspace_root)
+            .output()
+            .expect("driver must be launchable");
+        assert!(
+            native_output.status.success(),
+            "native lexer compilation must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&native_output.stdout),
+            String::from_utf8_lossy(&native_output.stderr)
+        );
+        let link_status = Command::new("cc")
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("system C linker is required for native differential execution");
+        assert!(link_status.success(), "native lexer link failed");
+        let run = Command::new(&executable).output().expect("native lexer must run");
+        assert!(
+            run.status.success(),
+            "native lexer execution must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let ints = extract_all_ints(&String::from_utf8_lossy(&run.stdout));
+        assert!(!ints.is_empty(), "lexer must print a token stream");
+        ints
+    }
+
+    // Extract token kinds only (every third int: kind, start, length triples).
+    let kinds = |ints: &Vec<i64>| ints.iter().step_by(3).copied().collect::<Vec<i64>>();
+
+    // Interpreter: kind 40 (CharLiteral) must appear for the inserted char.
+    let clean_interp = run_lexer_source_on(&workspace_root, &lexer_src, false);
+    let char_interp = run_lexer_source_on(&workspace_root, &with_char, false);
+    assert!(
+        !kinds(&clean_interp).contains(&40),
+        "clean lexer source must not emit CharLiteral kind 40"
+    );
+    assert!(
+        kinds(&char_interp).contains(&40),
+        "interpreter must emit CharLiteral kind 40 for char literal, got {:?}",
+        kinds(&char_interp)
+    );
+
+    // Native: kind 40 must also appear, and must agree with interpreter.
+    let clean_native = run_lexer_source_on(&workspace_root, &lexer_src, true);
+    let char_native = run_lexer_source_on(&workspace_root, &with_char, true);
+    assert_eq!(
+        kinds(&char_native),
+        kinds(&char_interp),
+        "interpreter/native must agree on char literal token kinds"
+    );
+    assert_eq!(
+        kinds(&clean_native),
+        kinds(&clean_interp),
+        "interpreter/native must agree on clean lexer"
+    );
+}
+
 #[test]
 fn test_native_names_agrees_with_interpreter_on_real_source() {
     assert_self_host_component_agrees("names", 2550016);
