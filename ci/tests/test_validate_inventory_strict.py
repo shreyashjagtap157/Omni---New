@@ -130,8 +130,8 @@ class StrictInventoryTests(unittest.TestCase):
         }))
         result = VALIDATOR.validate_inventory(path)
         self.assertFalse(result["all_verified"])
-        self.assertEqual(result["verified_count"], 22)
-        self.assertEqual(result["partial_ids"], ["COMP-019", "COMP-020"])
+        self.assertEqual(result["verified_count"], 23)
+        self.assertEqual(result["partial_ids"], ["COMP-020"])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
         self.assertEqual(result["blocked_ids"], ["INST-002"])
 
@@ -163,11 +163,11 @@ class StrictInventoryTests(unittest.TestCase):
         result = VALIDATOR.validate_inventory(ROOT / "IMPLEMENTATION_INVENTORY.md", ROOT)
         self.assertFalse(result["all_verified"])
         self.assertEqual(result["mandatory_total"], 26)
-        self.assertEqual(result["verified_count"], 22)
-        self.assertEqual(result["partial_ids"], ["COMP-019", "COMP-020"])
+        self.assertEqual(result["verified_count"], 23)
+        self.assertEqual(result["partial_ids"], ["COMP-020"])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
         self.assertEqual(result["blocked_ids"], ["INST-002"])
-        self.assertTrue(any("COMP-019 source evidence is not substantiated" in error for error in result["errors"]))
+        self.assertFalse(any("source evidence is not substantiated" in error for error in result["errors"]))
 
     def test_comp019_placeholder_sources_are_not_substantiated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

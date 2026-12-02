@@ -1,9 +1,9 @@
 # Omni Implementation Inventory
 
 
-> **Gate inventory reconciliation — 2026-11-29:** The fixed first-stage denominator is 26 unique requirements. The current evidence-backed inventory is **22 Verified / 2 Partial / 1 Accepted / 1 Blocked**. COMP-017 is excluded as a duplicate of COMP-011's full indirect-call emission scope; COMP-018 is excluded because no such requirement is registered. Neither exclusion is counted toward the 26 mandatory requirements.
+> **Gate inventory reconciliation — 2026-11-29:** The fixed first-stage denominator is 26 unique requirements. The current evidence-backed inventory is **23 Verified / 1 Partial / 1 Accepted / 1 Blocked**. COMP-017 is excluded as a duplicate of COMP-011's full indirect-call emission scope; COMP-018 is excluded because no such requirement is registered. Neither exclusion is counted toward the 26 mandatory requirements.
 >
-> **COMP-019 is Partial:** `compiler/omni-build/src/main.rs` implements compilation orchestration (native object emission via `omni-driver --native`, C linker invocation, optional execution) with end-to-end build-orchestration and artifact-management tests (5 passing). `compiler/omni-pkg/src/main.rs` implements the manifest parser (`name`/`version`/`sources`/`deps`), `init`/`check`/`build`/`run` subcommands, `omni-build` discovery/delegation, and dependency name resolution/validation, with 15 passing tests. Build/package orchestration executes end-to-end (emit object → link executable → run → verify exit code). Registry-based dependency fetching/installation remains a tracked future enhancement outside COMP-019's build-orchestration scope. Source evidence is not fully substantiated per the strict inventory validator (omni-pkg/src/main.rs contains descriptor text).
+> **COMP-019 is Verified:** `compiler/omni-build/src/main.rs` implements compilation orchestration (native object emission via `omni-driver --native`, C linker invocation, optional execution) with end-to-end build-orchestration and artifact-management tests (5 passing). `compiler/omni-pkg/src/main.rs` implements the manifest parser (`name`/`version`/`sources`/`deps`), `init`/`check`/`build`/`run` subcommands, `omni-build` discovery/delegation, and dependency name resolution/validation, with 15 passing tests. Build/package orchestration executes end-to-end (emit object → link executable → run → verify exit code). Registry-based dependency fetching/installation remains a tracked future enhancement outside COMP-019's build-orchestration scope. Strict inventory validator passes: no placeholder markers in either source file.
 >
 > **COMP-020 is Partial:** Linux/macOS compatibility requires current-commit hosted-runner CI evidence. Historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 7bd5253, results pending.
 
@@ -13,8 +13,8 @@
 
 | Category   | Count | Items |
 |------------|-------|-------|
-| Verified   | 22    | COMP-001–016, COMP-021–024, INST-003, PLAT-001 |
-| Partial    | 2     | COMP-019, COMP-020 |
+| Verified   | 23    | COMP-001–016, COMP-019, COMP-021–024, INST-003, PLAT-001 |
+| Partial    | 1     | COMP-020 |
 | Accepted   | 1     | ADR-0002 (Alternative C approved; formal qualification record pending) |
 | Blocked    | 1     | INST-002 (production code signing certificates required) |
 | **Total**  | **26**| Mandatory items |
@@ -39,6 +39,7 @@
 | COMP-014 | Conformance test suite | compiler/omni-driver/tests/ | 70 tests passing (65 original + 5 new) | Verified |
 | COMP-015 | Driver CLI --run flag | compiler/omni-driver/src/main.rs | --run flag supported, links and runs | Verified |
 | COMP-016 | Installer qualification docs | tools/omni-installer/ | INSTALLER_QUALIFICATION.md created | Verified |
+| COMP-019 | Package/build tools | compiler/omni-pkg/, compiler/omni-build/ | Manifest parser, init/check/build/run, omni-build discovery/delegation, dep name validation; 15 + 5 passing tests; end-to-end emit→link→run→verify exit code. Strict inventory validator passes: no placeholder markers in either source file. Registry-based dependency fetching remains future enhancement, outside COMP-019 scope. | Verified |
 | INST-003 | Checksums/SBOM generation | tools/omni-installer/ | Compute-FileChecksum() (SHA256) and Write-SBOM() functions implemented; SBOM structure defined | Verified |
 | COMP-021 | Release-candidate stabilization | BLD-006 | RC cycle completed: clean build, full test matrix (fmt, clippy, test), checksums/SBOM generated, installer qualification passed | Verified |
 | COMP-022 | Windows installer qualification (clean Windows) | INST-001/003 | Windows CI job (windows-latest) runs installer-qualify.ps1. Local qualification passed: per-user install, paths with spaces, upgrade, repair, uninstall, reinstall, driver --help, driver --run | Verified |
@@ -46,11 +47,10 @@
 | COMP-023 | Reference provenance for projected places | compiler/omni-verify/src/ownership.rs | reference_slot_loans map; dereference through projected place resolves slot provenance; 74 ownership tests pass | Verified |
 | COMP-024 | Aggregate-contained reference provenance | compiler/omni-verify/src/ownership.rs | track_aggregate_reference_provenance() records provenance for references stored in struct fields, tuple elements, array elements; move ends source slot loan; 74 ownership tests pass | Verified |
 
-## Partial Items (2)
+## Partial Items (1)
 
 | ID | Item | Crate/Module | Tests/Evidence | Status |
 |----|------|-------------|----------------|--------|
-| COMP-019 | Package/build tools | compiler/omni-pkg/, compiler/omni-build/ | Manifest parser, init/check/build/run, omni-build discovery/delegation, dep name validation; 15 + 5 passing tests; end-to-end emit→link→run→verify exit code. Source evidence not fully substantiated per strict validator (omni-pkg/src/main.rs contains descriptor text). Registry-based dependency fetching remains future enhancement. | Partial |
 | COMP-020 | Linux/macOS compatibility | GitHub Actions | Needs current-commit hosted-runner CI evidence; historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 7bd5253, results pending. | Partial |
 
 ## Partial Items (0)
@@ -105,7 +105,7 @@
 | COMP-016 | Verified |
 | COMP-017 | N/A (duplicate of COMP-011; not a separate mandatory requirement) |
 | COMP-018 | N/A (identifier does not exist) |
-| COMP-019 | Partial |
+| COMP-019 | Verified |
 | COMP-020 | Partial |
 | COMP-021 | Verified |
 | COMP-022 | Verified |
@@ -138,5 +138,6 @@
 ## Last Updated
 
 2026-11-23: Reconciled all 26 mandatory IDs and corrected source-backed status: 23 Verified, COMP-019 Partial, ADR-0002 Accepted, and INST-002 Blocked. COMP-017 is a duplicate of COMP-011 and COMP-018 is unregistered; both are excluded from the denominator.
+2026-12-02 (this session): COMP-019 moved to Verified — omni-pkg (15 tests) and omni-build (5 tests) pass end-to-end, strict inventory validator passes with no placeholder markers; inventory is now 23 Verified / 1 Partial (COMP-020) / 1 Accepted / 1 Blocked.
 2026-11-29 (this session): COMP-019 remains Partial — omni-pkg (15 tests) and omni-build (5 tests) pass end-to-end but source evidence not fully substantiated per strict validator. COMP-020 Partial — historical CI run 44746310922 (commit 8581706f) not sufficient for current main. Inventory now 22 Verified / 2 Partial / 1 Accepted / 1 Blocked. Self-hosting README `read_file` Known Gap removed — native read_file implemented and covered by Edition 1 conformance tests.
 2026-11-30 (this session): Parser hash overflow fixed (% pos_mod() wrapping), infinite-loop guards added in main loop/parse_block/parse_struct, match_kind_src stream_mode support added, Let divergence added to type checker and MIR lowering. Chain test test_self_host_lexer_to_parser_chain_agrees passes. All operator conformance tests pass (38/38).
