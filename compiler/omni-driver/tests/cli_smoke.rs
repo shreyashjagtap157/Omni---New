@@ -1307,25 +1307,26 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     );
 }
 
-/// The lexer now emits kind 39 (StringLiteral) and kind 40 (CharLiteral);
-/// the parser's token-stream mode must accept and parse them as literals.
-/// Feed a lexer source modified to contain string and char literals through
-/// the lexer->parser chain under both backends and assert agreement.
+/// The lexer now emits kind 39 (StringLiteral), kind 40 (CharLiteral), and
+/// kind 41 (FloatLiteral); the parser's token-stream mode must accept and
+/// parse them as literals. Feed a lexer source modified to contain string,
+/// char, and float literals through the lexer->parser chain under both
+/// backends and assert agreement.
 #[test]
-fn test_self_host_lexer_to_parser_chain_with_string_and_char_literals_agrees() {
+fn test_self_host_lexer_to_parser_chain_with_string_char_and_float_literals_agrees() {
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
     let parser = workspace_root.join("compiler").join("omni-selfhost").join("parser.omni");
     let temp = TempTestDir::new("lexer_parser_chain_literals");
     let lexer_src = std::fs::read_to_string(&lexer).expect("read self-hosted lexer source");
 
-    // Insert a string literal and a char literal into main() so the lexer
-    // emits kinds 39 and 40 when scanning its own source.
+    // Insert a string literal, a char literal, and a float literal into main()
+    // so the lexer emits kinds 39, 40, and 41 when scanning its own source.
     let with_literals = lexer_src.replace(
         "    let mut cursor = 0;\n    let mut start = 0;\n",
-        "    let mut cursor = 0;\n    let mut start = 0;\n    \"hello\";\n    'a';\n",
+        "    let mut cursor = 0;\n    let mut start = 0;\n    \"hello\";\n    'a';\n    3.14;\n",
     );
-    assert_ne!(with_literals, lexer_src, "string and char literals must be inserted");
+    assert_ne!(with_literals, lexer_src, "string, char, and float literals must be inserted");
 
     fn run_lexer_on(workspace_root: &Path, source: &str, native: bool) -> Vec<i64> {
         let temp = TempTestDir::new("lexer_chain_literal");
@@ -1385,7 +1386,7 @@ fn test_self_host_lexer_to_parser_chain_with_string_and_char_literals_agrees() {
 
     let kinds = |ints: &Vec<i64>| ints.iter().step_by(3).copied().collect::<Vec<i64>>();
 
-    // Interpreter: modified lexer source must emit kinds 39 and 40.
+    // Interpreter: modified lexer source must emit kinds 39, 40, and 41.
     let lit_interp = run_lexer_on(&workspace_root, &with_literals, false);
     assert!(
         kinds(&lit_interp).contains(&39),
@@ -1397,13 +1398,18 @@ fn test_self_host_lexer_to_parser_chain_with_string_and_char_literals_agrees() {
         "interpreter must emit CharLiteral kind 40, got {:?}",
         kinds(&lit_interp)
     );
+    assert!(
+        kinds(&lit_interp).contains(&41),
+        "interpreter must emit FloatLiteral kind 41, got {:?}",
+        kinds(&lit_interp)
+    );
 
     // Native: same kinds must appear and agree with interpreter.
     let lit_native = run_lexer_on(&workspace_root, &with_literals, true);
     assert_eq!(
         kinds(&lit_native),
         kinds(&lit_interp),
-        "interpreter/native must agree on string/char literal token kinds"
+        "interpreter/native must agree on string/char/float literal token kinds"
     );
 
     // Build the token-kind stream from the lexer output and feed it to the
@@ -1470,7 +1476,7 @@ fn test_self_host_lexer_to_parser_chain_with_string_and_char_literals_agrees() {
     let native_value = run_parser(true);
     assert_eq!(
         native_value, interp_value,
-        "interpreter and native chained parser with string/char literals disagree:\ninterpreter: {interp_value}\nnative: {native_value}"
+        "interpreter and native chained parser with string/char/float literals disagree:\ninterpreter: {interp_value}\nnative: {native_value}"
     );
 }
 
