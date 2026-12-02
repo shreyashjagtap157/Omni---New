@@ -1490,3 +1490,119 @@ fn test_input_i64_reads_little_endian_word_from_source_bytes() {
     );
     assert_eq!(native_ints, interp_ints, "interpreter and native input_i64 disagree");
 }
+
+/// End-to-end self-hosted component chaining: the names resolver's output
+/// (2550016) is encoded as 8 little-endian bytes and fed as the input_i64
+/// seed to chain_seed.omni via --source-bytes, under both backends. Verifies
+/// that one self-hosted component's output can genuinely seed another
+/// component's input, with interpreter/native agreement.
+#[test]
+fn test_self_host_names_to_chain_seed_chain_agrees() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let names = workspace_root.join("compiler").join("omni-selfhost").join("names.omni");
+    let chain_seed = workspace_root.join("compiler").join("omni-selfhost").join("chain_seed.omni");
+    let temp = TempTestDir::new("names_chain_seed");
+
+    // Step 1: run names under the interpreter to get its output seed.
+    let interp_names = Command::new(DRIVER)
+        .arg(&names)
+        .current_dir(&workspace_root)
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        interp_names.status.success(),
+        "interpreter names must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_names.stdout),
+        String::from_utf8_lossy(&interp_names.stderr)
+    );
+    let names_ints: Vec<i64> = extract_all_ints(&String::from_utf8_lossy(&interp_names.stdout));
+    assert!(
+        !names_ints.is_empty(),
+        "names must print a result: {}",
+        String::from_utf8_lossy(&interp_names.stdout)
+    );
+    let names_seed = names_ints[0];
+    assert_eq!(
+        names_seed, 2550016,
+        "names resolver must produce the expected seed 2550016, got {names_seed}"
+    );
+
+    // Encode the names seed as 8 little-endian bytes for chain_seed's input_i64(0).
+    let seed_bytes: Vec<u8> = names_seed.to_le_bytes().to_vec();
+    let seed_file = temp.path().join("seed.bin");
+    std::fs::write(&seed_file, &seed_bytes).expect("write seed bytes");
+
+    // Step 2: run chain_seed with the names seed as source-bytes, under both
+    // backends, and assert agreement on both printed values (seed and seed+12345).
+    let expected_second = names_seed + 12345;
+
+    let run_chain_seed = |native: bool| -> Vec<i64> {
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg("--source-bytes")
+                .arg(&seed_file)
+                .arg(&chain_seed)
+                .current_dir(&workspace_root)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "interpreter chain_seed must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut ints = extract_all_ints(&String::from_utf8_lossy(&output.stdout));
+            ints.pop(); // drop trailing "Exit code: 0"
+            return ints;
+        }
+
+        let object = temp.path().join("chain_seed.o");
+        let executable = temp.path().join("chain_seed");
+        let native_output = Command::new(DRIVER)
+            .arg("--native")
+            .arg("--output")
+            .arg(&object)
+            .arg("--source-bytes")
+            .arg(&seed_file)
+            .arg(&chain_seed)
+            .current_dir(&workspace_root)
+            .output()
+            .expect("driver must be launchable");
+        assert!(
+            native_output.status.success(),
+            "native chain_seed compilation must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&native_output.stdout),
+            String::from_utf8_lossy(&native_output.stderr)
+        );
+        let link_status = Command::new("cc")
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("system C linker is required for native differential execution");
+        assert!(link_status.success(), "native chain_seed link failed");
+        let run = Command::new(&executable).output().expect("linked native chain_seed must run");
+        assert!(
+            run.status.success(),
+            "native chain_seed execution must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        extract_all_ints(&String::from_utf8_lossy(&run.stdout))
+    };
+
+    let interp_chain = run_chain_seed(false);
+    let native_chain = run_chain_seed(true);
+
+    assert_eq!(
+        interp_chain,
+        vec![names_seed, expected_second],
+        "interpreter chain_seed must print [seed, seed+12345], got {:?}",
+        interp_chain
+    );
+    assert_eq!(
+        native_chain, interp_chain,
+        "interpreter and native chain_seed disagree:\ninterpreter: {:?}\nnative: {:?}",
+        interp_chain, native_chain
+    );
+}

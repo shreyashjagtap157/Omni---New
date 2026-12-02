@@ -1,0 +1,13 @@
+// Omni Self-Hosting Chain Seed Consumer — Stage 1
+// Reads an 8-byte little-endian i64 seed from source bytes (provided via the
+// driver's --source-bytes override) and adds a constant, demonstrating that
+// one self-hosted component's output can seed another component's input.
+//
+// Emits one print_int per line: the seed value, then seed + 12345, then 0.
+
+fn main() -> i64 {
+    let seed = input_i64(0);
+    print_int(seed);
+    print_int(seed + 12345);
+    return 0;
+}
