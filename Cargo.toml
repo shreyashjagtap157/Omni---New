@@ -28,7 +28,6 @@ members = [
     "tools/omni-audit",
     "tools/omni-registry",
     "tools/omni-conform",
-    "tools/omni-bindgen",
     "tools/omni-evidence",
     "tools/omni-fmt",
     "tools/omni-topology",

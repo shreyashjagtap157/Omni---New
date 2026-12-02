@@ -52,8 +52,6 @@ or release gate.
 | **audit** | omni-audit | `tools/omni-audit/` | Linkage reaper, claim validation | omni-registry, serde, serde_json, syn, walkdir |
 | **topology** | omni-topology | `tools/omni-topology/` | Compiler topology validation | serde, serde_json |
 | **fmt** | omni-fmt | `tools/omni-fmt/` | CST-based formatter, --check and stdin modes | omni-parse, omni-syntax |
-| **bindgen** | omni-bindgen | `tools/omni-bindgen/` | Bindings generator (stub) | (none) |
-
 ---
 
 ## Dependency Graph (crate-to-crate edges)
@@ -180,7 +178,6 @@ omni-audit ────────▶ serde, serde_json, syn, walkdir
 
 omni-topology ─────▶ serde, serde_json
 
-omni-bindgen ──────▶ (leaf) [stub]
 ```
 
 ---

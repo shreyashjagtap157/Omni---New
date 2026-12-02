@@ -88,8 +88,7 @@ $executables = @(
     "omni-conform.exe",
     "omni-audit.exe",
     "omni-registry.exe",
-    "omni-topology.exe",
-    "omni-bindgen.exe"
+    "omni-topology.exe"
 )
 $missing = @()
 foreach ($exe in $executables) {
