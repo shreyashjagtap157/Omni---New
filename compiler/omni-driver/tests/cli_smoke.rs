@@ -1112,8 +1112,8 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     let token_kinds: Vec<u8> = interp_ints.iter().step_by(3).map(|&n| n as u8).collect();
     assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
     assert!(
-        token_kinds.iter().all(|&k| k <= 38),
-        "every lexer token kind must be a valid lexer kind (0-38), got {:?}",
+        token_kinds.iter().all(|&k| k <= 40),
+        "every lexer token kind must be a valid lexer kind (0-40), got {:?}",
         token_kinds
     );
     std::fs::write(&stream_path, &token_kinds).expect("write token stream");
@@ -1201,6 +1201,173 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     assert_eq!(
         native_value, interp_value,
         "interpreter and native chained parser disagree:\ninterpreter: {interp_value}\nnative: {native_value}"
+    );
+}
+
+/// The lexer now emits kind 39 (StringLiteral) and kind 40 (CharLiteral);
+/// the parser's token-stream mode must accept and parse them as literals.
+/// Feed a lexer source modified to contain string and char literals through
+/// the lexer->parser chain under both backends and assert agreement.
+#[test]
+fn test_self_host_lexer_to_parser_chain_with_string_and_char_literals_agrees() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let parser = workspace_root.join("compiler").join("omni-selfhost").join("parser.omni");
+    let temp = TempTestDir::new("lexer_parser_chain_literals");
+    let lexer_src = std::fs::read_to_string(&lexer).expect("read self-hosted lexer source");
+
+    // Insert a string literal and a char literal into main() so the lexer
+    // emits kinds 39 and 40 when scanning its own source.
+    let with_literals = lexer_src.replace(
+        "    let mut cursor = 0;\n    let mut start = 0;\n",
+        "    let mut cursor = 0;\n    let mut start = 0;\n    \"hello\";\n    'a';\n",
+    );
+    assert_ne!(with_literals, lexer_src, "string and char literals must be inserted");
+
+    fn run_lexer_on(workspace_root: &Path, source: &str, native: bool) -> Vec<i64> {
+        let temp = TempTestDir::new("lexer_chain_literal");
+        let path = temp.source("lexer_variant.omni", source);
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg(&path)
+                .current_dir(workspace_root)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "lexer must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut ints = extract_all_ints(&String::from_utf8_lossy(&output.stdout));
+            assert!(!ints.is_empty(), "lexer must print a token stream");
+            ints.pop(); // drop trailing "Exit code: N" from interpreter
+            return ints;
+        }
+
+        let object = temp.path().join("lexer.o");
+        let executable = temp.path().join("lexer");
+        let native_output = Command::new(DRIVER)
+            .arg("--native")
+            .arg("--output")
+            .arg(&object)
+            .arg(&path)
+            .current_dir(workspace_root)
+            .output()
+            .expect("driver must be launchable");
+        assert!(
+            native_output.status.success(),
+            "native lexer compilation must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&native_output.stdout),
+            String::from_utf8_lossy(&native_output.stderr)
+        );
+        let link_status = Command::new("cc")
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("system C linker is required for native differential execution");
+        assert!(link_status.success(), "native lexer link failed");
+        let run = Command::new(&executable).output().expect("native lexer must run");
+        assert!(
+            run.status.success(),
+            "native lexer execution must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let ints = extract_all_ints(&String::from_utf8_lossy(&run.stdout));
+        assert!(!ints.is_empty(), "lexer must print a token stream");
+        ints
+    }
+
+    let kinds = |ints: &Vec<i64>| ints.iter().step_by(3).copied().collect::<Vec<i64>>();
+
+    // Interpreter: modified lexer source must emit kinds 39 and 40.
+    let lit_interp = run_lexer_on(&workspace_root, &with_literals, false);
+    assert!(
+        kinds(&lit_interp).contains(&39),
+        "interpreter must emit StringLiteral kind 39, got {:?}",
+        kinds(&lit_interp)
+    );
+    assert!(
+        kinds(&lit_interp).contains(&40),
+        "interpreter must emit CharLiteral kind 40, got {:?}",
+        kinds(&lit_interp)
+    );
+
+    // Native: same kinds must appear and agree with interpreter.
+    let lit_native = run_lexer_on(&workspace_root, &with_literals, true);
+    assert_eq!(
+        kinds(&lit_native),
+        kinds(&lit_interp),
+        "interpreter/native must agree on string/char literal token kinds"
+    );
+
+    // Build the token-kind stream from the lexer output and feed it to the
+    // parser via --source-bytes under both backends.
+    let token_kinds: Vec<u8> = lit_interp.iter().step_by(3).map(|&n| n as u8).collect();
+    assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
+    assert!(
+        token_kinds.iter().all(|&k| k <= 40),
+        "every lexer token kind must be a valid lexer kind (0-40), got {:?}",
+        token_kinds
+    );
+    let stream_path = temp.path().join("token_stream.omni");
+    std::fs::write(&stream_path, &token_kinds).expect("write token stream");
+
+    let run_parser = |native: bool| -> i64 {
+        let wr = workspace_root.clone();
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg("--source-bytes")
+                .arg(&stream_path)
+                .arg(&parser)
+                .current_dir(&wr)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "interpreter parser (chained with literals) must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            extract_printed_int(&String::from_utf8_lossy(&output.stdout))
+        } else {
+            let object = temp.path().join("parser.o");
+            let executable = temp.path().join("parser");
+            let native_output = Command::new(DRIVER)
+                .arg("--native")
+                .arg("--output")
+                .arg(&object)
+                .arg("--source-bytes")
+                .arg(&stream_path)
+                .arg(&parser)
+                .current_dir(&wr)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                native_output.status.success(),
+                "native parser compilation (chained with literals) must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&native_output.stdout),
+                String::from_utf8_lossy(&native_output.stderr)
+            );
+            let link_status = Command::new("cc")
+                .arg(&object)
+                .arg("-o")
+                .arg(&executable)
+                .status()
+                .expect("system C linker is required for native differential execution");
+            assert!(link_status.success(), "native parser link failed");
+            let run = Command::new(&executable).output().expect("linked native parser must run");
+            extract_printed_int(&String::from_utf8_lossy(&run.stdout))
+        }
+    };
+
+    let interp_value = run_parser(false);
+    let native_value = run_parser(true);
+    assert_eq!(
+        native_value, interp_value,
+        "interpreter and native chained parser with string/char literals disagree:\ninterpreter: {interp_value}\nnative: {native_value}"
     );
 }
 

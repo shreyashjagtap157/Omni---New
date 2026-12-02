@@ -25,7 +25,7 @@ fn pos_mod() -> i64 {
 }
 
 fn is_token_kind(b: i64) -> bool {
-    return b >= 0 && b <= 38;
+    return b >= 0 && b <= 40;
 }
 
 /// Skip a block comment (/* ... */ with nesting) in source-text mode.
@@ -323,6 +323,24 @@ fn parse_primary(pos: i64, src_len: i64, stream_mode: bool) -> i64 {
             new_pos = advance_src(pos) % pos_mod();
         }
         return 2000 * pos_mod() + new_pos; // Identifier
+    }
+    if k == 39 {
+        let mut new_pos: i64 = 0;
+        if stream_mode {
+            new_pos = pos + 1;
+        } else {
+            new_pos = advance_src(pos) % pos_mod();
+        }
+        return 39000 * pos_mod() + new_pos; // StringLiteral
+    }
+    if k == 40 {
+        let mut new_pos: i64 = 0;
+        if stream_mode {
+            new_pos = pos + 1;
+        } else {
+            new_pos = advance_src(pos) % pos_mod();
+        }
+        return 40000 * pos_mod() + new_pos; // CharLiteral
     }
     if k == 20 {
         let mut p2: i64 = 0;
