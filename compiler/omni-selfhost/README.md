@@ -80,7 +80,7 @@ The interpreter/native execution of these fixtures demonstrates that the particu
 
 ## 4. Known Gaps
 
-- **`read_file` native support is implemented.** `read_file_len(path: String)` / `read_file_byte(path: String, index: Int)` are now lowered natively through `emit_read_file_builtin` in `compiler/omni-codegen/src/lib.rs`, using `TyKind::String`'s `(ptr: I64, len: I64)` aggregate ABI and libc `fopen`/`fseek`/`ftell`/`fgetc`/`fclose`/`malloc`/`free`. Edition 1 conformance tests (`test_read_file_len_native_agrees_with_interpreter`, `test_read_file_len_single_byte_native_agrees_with_interpreter`, `test_read_file_len_empty_file_native_agrees_with_interpreter`) verify interpreter/native agreement (`"hello\n"` → 110, `"A"` → 66, `""` → 0). Self-hosted components can now read arbitrary source from disk natively via `read_file`, in addition to the driver-passed `input_len`/`input_byte` builtins.
+- **`read_file` native support is implemented.** `read_file_len(path: String)` / `read_file_byte(path: String, index: Int)` are now lowered natively through `emit_read_file_builtin` in `compiler/omni-codegen/src/lib.rs`, using `TyKind::String`'s `(ptr: I64, len: I64)` aggregate ABI and libc `fopen`/`fseek`/`ftell`/`fgetc`/`fclose`/`malloc`/`free`. Edition 1 conformance tests (`test_read_file_len_native_agrees_with_interpreter`, `test_read_file_len_single_byte_native_agrees_with_interpreter`, `test_read_file_len_empty_file_native_agrees_with_interpreter`) verify interpreter/native agreement via `read_file_len` alone (`"hello\n"` → 6, `"A"` → 1, `""` → 0). Self-hosted components can now read arbitrary source from disk natively via `read_file`, in addition to the driver-passed `input_len`/`input_byte` builtins.
 
 ## 5. Self-Hosting Qualification Status
 
