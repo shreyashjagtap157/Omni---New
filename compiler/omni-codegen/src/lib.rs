@@ -500,7 +500,12 @@ fn compile_mir_program(
 ) -> Result<Vec<u8>, String> {
     let mut flag_builder = settings::builder();
     flag_builder.set("opt_level", "speed").map_err(|e| e.to_string())?;
-    flag_builder.set("is_pic", "false").map_err(|e| e.to_string())?;
+    // Mach-O arm64 rejects absolute relocations in executable text segments
+    // ("illegal text relocations"), so emit position-independent code there.
+    // The emitter always targets the host triple, so gate on the host OS.
+    flag_builder
+        .set("is_pic", if cfg!(target_os = "macos") { "true" } else { "false" })
+        .map_err(|e| e.to_string())?;
     let isa = cranelift_codegen::isa::lookup(Triple::host())
         .map_err(|e| format!("Target ISA error: {}", e))?
         .finish(settings::Flags::new(flag_builder))

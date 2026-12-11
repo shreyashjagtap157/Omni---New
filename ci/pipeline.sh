@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 
-TIMEOUT_PR=1200
+# The full workspace suite runs >30 min on hosted Windows runners (no wrapper).
+# Linux/macOS use this wrapper; 20 minutes was killing cargo test mid-run (exit 124).
+TIMEOUT_PR=3600
 TIMEOUT_MAIN=1800
 TIMEOUT_NIGHTLY=3600
 TIMEOUT_QUAL=7200
