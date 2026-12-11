@@ -1,0 +1,20 @@
+{
+  "record_version": "1.0.0",
+  "commit_sha": "a922d1cd68494a37f78059bf2158213fe7cea0ae",
+  "technical_status": "passed",
+  "verified_item_count": 23,
+  "total_mandatory_items": 26,
+  "verified_gaps": ["COMP-020", "INST-002", "ADR-0002"],
+  "formal_status": "pending",
+  "blocked_reasons": [
+    "COMP-020: Linux/macOS compatibility requires current-commit hosted-runner CI evidence; historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 7bd5253; results pending.",
+    "INST-002: Installer code signing requires a genuine trusted production Authenticode publisher identity and successful clean-Windows trust verification. Production code signing certificates required per owner authorization G. Test-certificate signing was verified with an ephemeral self-signed cert, but production-trusted publisher identity is unqualified.",
+    "ADR-0002: Alternative C accepted; formal owner-attested qualification record pending. Technical CI results and formal qualification are independently recorded; the JSON qualified status is a technical declaration, not formal sign-off."
+  ],
+  "spec_digest": "3986c2a71d9e5e4092331d025079055f34b98aa4179de1684b64e28bde74e6ed",
+  "adr_revision": "ADR-0002 as approved by project owner (November 21, 2026); Alternative C separates technical-gate outcome from formal qualification",
+  "ci_evidence": {
+    "technical_conclusion": "success",
+    "artifact_urls": []
+  }
+}
