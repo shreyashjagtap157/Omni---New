@@ -29,16 +29,24 @@ fn discover_driver() -> Result<PathBuf, String> {
         }
     }
 
-    // 2. Sibling of this executable (same Cargo target directory).
+    // 2. Sibling of this executable (same Cargo target directory). Unit-test
+    // binaries live one level deeper (`target/debug/deps/`), so also probe the
+    // parent directory where Cargo places workspace binaries (`omni-driver`).
     if let Ok(current_exe) = env::current_exe() {
         let exe_dir = current_exe
             .parent()
             .ok_or_else(|| "omni-build executable has no parent directory".to_string())?;
         let driver_name =
             if cfg!(target_os = "windows") { "omni-driver.exe" } else { "omni-driver" };
-        let sibling = exe_dir.join(driver_name);
-        if sibling.is_file() {
-            return Ok(sibling);
+        let mut candidate_dirs = vec![exe_dir.to_path_buf()];
+        if let Some(target_dir) = exe_dir.parent() {
+            candidate_dirs.push(target_dir.to_path_buf());
+        }
+        for dir in candidate_dirs {
+            let sibling = dir.join(driver_name);
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
         }
     }
 

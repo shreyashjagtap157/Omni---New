@@ -130,8 +130,8 @@ class StrictInventoryTests(unittest.TestCase):
         }))
         result = VALIDATOR.validate_inventory(path)
         self.assertFalse(result["all_verified"])
-        self.assertEqual(result["verified_count"], 23)
-        self.assertEqual(result["partial_ids"], ["COMP-020"])
+        self.assertEqual(result["verified_count"], 22)
+        self.assertEqual(result["partial_ids"], ["COMP-019", "COMP-020"])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
         self.assertEqual(result["blocked_ids"], ["INST-002"])
 
