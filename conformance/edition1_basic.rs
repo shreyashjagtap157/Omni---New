@@ -136,8 +136,12 @@ fn run_native(source: &str) -> i64 {
     let run = Command::new(&executable_path)
         .output()
         .expect("linked native conformance executable must run");
+    // Native binaries return their `main` result as the process exit code.
+    // Windows preserves the full 32 bits, but Unix truncates the status to the
+    // low 8 bits (e.g. -32 arrives as 224). Sign-extend from 8 bits so both
+    // platforms agree: values are only portable in the range [-128, 255].
     let code = run.status.code().expect("native executable must produce an exit code");
-    i64::from(code)
+    i64::from(code as i8)
 }
 
 #[test]
