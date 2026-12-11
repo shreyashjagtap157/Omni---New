@@ -19,13 +19,31 @@
 //   29: <         30: <=          31: <<          32: >
 //   33: >=        34: >>          35: &           36: &&
 //   37: |         38: ||
+//   39: StringLiteral  40: CharLiteral     41: FloatLiteral
+//   42: as             43: in              44: is            45: i8           46: u8
+//   47: cap            48: dyn             49: for           50: f16          51: f32
+//   52: f64            53: i16             54: i32           55: i64          56: not
+//   57: pub            58: ref             59: str           60: try          61: use
+//   62: u16            63: u32             64: u64           65: bool         66: byte
+//   67: char           68: bf16            69: enum          70: f128         71: i128
+//   72: impl           73: loop            74: move          75: pure         76: self
+//   77: true           78: type            79: u128          80: async        81: await
+//   82: break          83: catch           84: const         85: dec32        86: dec64
+//   87: defer          88: ensure          89: false         90: isize        91: macro
+//   92: match          93: panic           94: super         95: where        96: yield
+//   97: Never          98: Sized           99: effect        100: extern      101: hosted
+//  102: isolate       103: module         104: opaque       105: script      106: static
+//  107: typeof        108: unsafe          109: Self         110: dec128      111: managed
+//  112: override       113: package         114: require      115: continue   116: relation
+//  117: verified       118: addrspace       119: distributed   120: persistent  121: bare_metal
+//  122: thread_local
 
 fn pos_mod() -> i64 {
     return 1000000;
 }
 
 fn is_token_kind(b: i64) -> bool {
-    return b >= 0 && b <= 41;
+    return b >= 0 && b <= 122;
 }
 
 /// Skip a block comment (/* ... */ with nesting) in source-text mode.

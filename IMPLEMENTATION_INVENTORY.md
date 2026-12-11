@@ -31,19 +31,19 @@
 | COMP-006 | Windows CI pipeline | .github/workflows/ci.yml, ci/pipeline.ps1 | Full pipeline passes | Verified |
 | COMP-007 | omni-std crate | compiler/omni-std/ | 4 tests pass (write_byte/write_string/exit) | Verified |
 | COMP-008 | omni-fmt crate | tools/omni-fmt/ | 7 tests pass, clippy zero warnings | Verified |
-| COMP-009 | Effects system | compiler/omni-effects/ | 18 passing tests | Verified |
+| COMP-009 | Effects system | compiler/omni-effects/ | 21 passing tests (`cargo test -p omni-effects --locked`) | Verified |
 | COMP-010 | Trait system | compiler/omni-traits/ | 10 passing tests | Verified |
 | COMP-011 | Codegen indirect calls (full emission) | compiler/omni-codegen/ | FnPtr codegen with call_indirect, ABI computation | Verified |
 | COMP-012 | Shell completions (PowerShell) | tools/omni-driver/completion.ps1 | --help, --native, --output, --opt-level | Verified |
 | COMP-013 | Shell completions (CMD) | tools/omni-driver/completion.cmd | All PowerShell options + value completion | Verified |
-| COMP-014 | Conformance test suite | compiler/omni-driver/tests/ | 70 tests passing (65 original + 5 new) | Verified |
-| COMP-015 | Driver CLI --run flag | compiler/omni-driver/src/main.rs | --run flag supported, links and runs | Verified |
+| COMP-014 | Conformance test suite | compiler/omni-driver/tests/ + conformance/ | 38 passing Edition 1 conformance tests (`edition1_basic.rs`, `--test-threads=1`) + 30 cli_smoke CLI integration tests | Verified |
+| COMP-015 | Driver CLI --run flag | compiler/omni-driver/src/main.rs | `--run` flag supported, links and runs (main.rs:65-68, line 44 help) | Verified |
 | COMP-016 | Installer qualification docs | tools/omni-installer/ | INSTALLER_QUALIFICATION.md created | Verified |
 | COMP-019 | Package/build tools | compiler/omni-pkg/, compiler/omni-build/ | Manifest parser, init/check/build/run, omni-build discovery/delegation, dep name validation; 15 + 5 passing tests; end-to-end emit→link→run→verify exit code. Strict inventory validator passes: no placeholder markers in either source file. Registry-based dependency fetching remains future enhancement, outside COMP-019 scope. | Verified |
 | INST-003 | Checksums/SBOM generation | tools/omni-installer/ | Compute-FileChecksum() (SHA256) and Write-SBOM() functions implemented; SBOM structure defined | Verified |
 | COMP-021 | Release-candidate stabilization | BLD-006 | RC cycle completed: clean build, full test matrix (fmt, clippy, test), checksums/SBOM generated, installer qualification passed | Verified |
 | COMP-022 | Windows installer qualification (clean Windows) | INST-001/003 | Windows CI job (windows-latest) runs installer-qualify.ps1. Local qualification passed: per-user install, paths with spaces, upgrade, repair, uninstall, reinstall, driver --help, driver --run | Verified |
-| PLAT-001 | C API compatibility | compiler/omni-runtime/ | C ABI surface documented and tested with actual C programs on Windows. omni_rt_alloc/dealloc/write_stdout_byte/flush_stdout/exit/abort all callable from C. C header (omni-rt.h) created. RUNTIME_ABI_VERSION=1, INVALID_ALLOCATION_ID=0. Two C test programs (c_api_basic.c, c_api_write.c) compiled and executed successfully | Verified |
+| PLAT-001 | C API compatibility | compiler/omni-runtime/ | C ABI surface tested with actual C programs (c_api_basic.c, c_api_write.c). omni_rt_alloc/dealloc/write_stdout_byte/flush_stdout/exit/abort callable from C. C header (omni-rt.h) created. RUNTIME_ABI_VERSION=1, INVALID_ALLOCATION_ID=0. omni-runtime-ffi builds as cdylib/staticlib (produces omni_runtime_ffi.dll). | Verified |
 | COMP-023 | Reference provenance for projected places | compiler/omni-verify/src/ownership.rs | reference_slot_loans map; dereference through projected place resolves slot provenance; 74 ownership tests pass | Verified |
 | COMP-024 | Aggregate-contained reference provenance | compiler/omni-verify/src/ownership.rs | track_aggregate_reference_provenance() records provenance for references stored in struct fields, tuple elements, array elements; move ends source slot loan; 74 ownership tests pass | Verified |
 

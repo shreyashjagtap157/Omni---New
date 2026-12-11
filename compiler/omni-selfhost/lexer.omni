@@ -18,9 +18,24 @@
 //   29: <         30: <=          31: <<          32: >
 //   33: >=        34: >>          35: &           36: &&
 //   37: |         38: ||
-//   39: StringLiteral
-//   40: CharLiteral
-//   41: FloatLiteral
+//   39: StringLiteral  40: CharLiteral     41: FloatLiteral
+//   42: as             43: in              44: is            45: i8           46: u8
+//   47: cap            48: dyn             49: for           50: f16          51: f32
+//   52: f64            53: i16             54: i32           55: i64          56: not
+//   57: pub            58: ref             59: str           60: try          61: use
+//   62: u16            63: u32             64: u64           65: bool         66: byte
+//   67: char           68: bf16            69: enum          70: f128         71: i128
+//   72: impl           73: loop            74: move          75: pure         76: self
+//   77: true           78: type            79: u128          80: async        81: await
+//   82: break          83: catch           84: const         85: dec32        86: dec64
+//   87: defer          88: ensure          89: false         90: isize        91: macro
+//   92: match          93: panic           94: super         95: where        96: yield
+//   97: Never          98: Sized           99: effect        100: extern      101: hosted
+//  102: isolate       103: module         104: opaque       105: script      106: static
+//  107: typeof        108: unsafe          109: Self         110: dec128      111: managed
+//  112: override       113: package         114: require      115: continue   116: relation
+//  117: verified       118: addrspace       119: distributed   120: persistent  121: bare_metal
+//  122: thread_local
 //
 // Comments and whitespace are trivia: scanned but not emitted as tokens.
 // String, char, and float literal support are all implemented for Stage 1.
@@ -46,6 +61,21 @@ fn keyword_kind(start: i64, span_len: i64) -> i64 {
         if input_byte(start) == 105 && input_byte(start + 1) == 102 {
             return 8; // "if"
         }
+        if input_byte(start) == 97 && input_byte(start + 1) == 115 {
+            return 42; // "as"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 110 {
+            return 43; // "in"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 115 {
+            return 44; // "is"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 56 {
+            return 45; // "i8"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 56 {
+            return 46; // "u8"
+        }
     }
     if span_len == 3 {
         if input_byte(start) == 108 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 {
@@ -54,15 +84,171 @@ fn keyword_kind(start: i64, span_len: i64) -> i64 {
         if input_byte(start) == 109 && input_byte(start + 1) == 117 && input_byte(start + 2) == 116 {
             return 5; // "mut"
         }
+        if input_byte(start) == 99 && input_byte(start + 1) == 97 && input_byte(start + 2) == 112 {
+            return 47; // "cap"
+        }
+        if input_byte(start) == 100 && input_byte(start + 1) == 121 && input_byte(start + 2) == 110 {
+            return 48; // "dyn"
+        }
+        if input_byte(start) == 102 && input_byte(start + 1) == 111 && input_byte(start + 2) == 114 {
+            return 49; // "for"
+        }
+        if input_byte(start) == 102 && input_byte(start + 1) == 49 && input_byte(start + 2) == 54 {
+            return 50; // "f16"
+        }
+        if input_byte(start) == 102 && input_byte(start + 1) == 51 && input_byte(start + 2) == 50 {
+            return 51; // "f32"
+        }
+        if input_byte(start) == 102 && input_byte(start + 1) == 54 && input_byte(start + 2) == 52 {
+            return 52; // "f64"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 49 && input_byte(start + 2) == 54 {
+            return 53; // "i16"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 51 && input_byte(start + 2) == 50 {
+            return 54; // "i32"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 54 && input_byte(start + 2) == 52 {
+            return 55; // "i64"
+        }
+        if input_byte(start) == 110 && input_byte(start + 1) == 111 && input_byte(start + 2) == 116 {
+            return 56; // "not"
+        }
+        if input_byte(start) == 112 && input_byte(start + 1) == 117 && input_byte(start + 2) == 98 {
+            return 57; // "pub"
+        }
+        if input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 102 {
+            return 58; // "ref"
+        }
+        if input_byte(start) == 115 && input_byte(start + 1) == 116 && input_byte(start + 2) == 114 {
+            return 59; // "str"
+        }
+        if input_byte(start) == 116 && input_byte(start + 1) == 114 && input_byte(start + 2) == 121 {
+            return 60; // "try"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 115 && input_byte(start + 2) == 101 {
+            return 61; // "use"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 49 && input_byte(start + 2) == 54 {
+            return 62; // "u16"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 51 && input_byte(start + 2) == 50 {
+            return 63; // "u32"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 54 && input_byte(start + 2) == 52 {
+            return 64; // "u64"
+        }
     }
     if span_len == 4 {
         if input_byte(start) == 101 && input_byte(start + 1) == 108 && input_byte(start + 2) == 115 && input_byte(start + 3) == 101 {
             return 9; // "else"
         }
+        if input_byte(start) == 83 && input_byte(start + 1) == 101 && input_byte(start + 2) == 108 && input_byte(start + 3) == 102 {
+            return 109; // "Self"
+        }
+        if input_byte(start) == 98 && input_byte(start + 1) == 111 && input_byte(start + 2) == 111 && input_byte(start + 3) == 108 {
+            return 65; // "bool"
+        }
+        if input_byte(start) == 98 && input_byte(start + 1) == 121 && input_byte(start + 2) == 116 && input_byte(start + 3) == 101 {
+            return 66; // "byte"
+        }
+        if input_byte(start) == 99 && input_byte(start + 1) == 104 && input_byte(start + 2) == 97 && input_byte(start + 3) == 114 {
+            return 67; // "char"
+        }
+        if input_byte(start) == 98 && input_byte(start + 1) == 102 && input_byte(start + 2) == 49 && input_byte(start + 3) == 54 {
+            return 68; // "bf16"
+        }
+        if input_byte(start) == 101 && input_byte(start + 1) == 110 && input_byte(start + 2) == 117 && input_byte(start + 3) == 109 {
+            return 69; // "enum"
+        }
+        if input_byte(start) == 102 && input_byte(start + 1) == 49 && input_byte(start + 2) == 50 && input_byte(start + 3) == 56 {
+            return 70; // "f128"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 49 && input_byte(start + 2) == 50 && input_byte(start + 3) == 56 {
+            return 71; // "i128"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 109 && input_byte(start + 2) == 112 && input_byte(start + 3) == 108 {
+            return 72; // "impl"
+        }
+        if input_byte(start) == 108 && input_byte(start + 1) == 111 && input_byte(start + 2) == 111 && input_byte(start + 3) == 112 {
+            return 73; // "loop"
+        }
+        if input_byte(start) == 109 && input_byte(start + 1) == 111 && input_byte(start + 2) == 118 && input_byte(start + 3) == 101 {
+            return 74; // "move"
+        }
+        if input_byte(start) == 112 && input_byte(start + 1) == 117 && input_byte(start + 2) == 114 && input_byte(start + 3) == 101 {
+            return 75; // "pure"
+        }
+        if input_byte(start) == 115 && input_byte(start + 1) == 101 && input_byte(start + 2) == 108 && input_byte(start + 3) == 102 {
+            return 76; // "self"
+        }
+        if input_byte(start) == 116 && input_byte(start + 1) == 114 && input_byte(start + 2) == 117 && input_byte(start + 3) == 101 {
+            return 77; // "true"
+        }
+        if input_byte(start) == 116 && input_byte(start + 1) == 121 && input_byte(start + 2) == 112 && input_byte(start + 3) == 101 {
+            return 78; // "type"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 49 && input_byte(start + 2) == 50 && input_byte(start + 3) == 56 {
+            return 79; // "u128"
+        }
     }
     if span_len == 5 {
         if input_byte(start) == 119 && input_byte(start + 1) == 104 && input_byte(start + 2) == 105 && input_byte(start + 3) == 108 && input_byte(start + 4) == 101 {
             return 10; // "while"
+        }
+        if input_byte(start) == 97 && input_byte(start + 1) == 115 && input_byte(start + 2) == 121 && input_byte(start + 3) == 110 && input_byte(start + 4) == 99 {
+            return 80; // "async"
+        }
+        if input_byte(start) == 97 && input_byte(start + 1) == 119 && input_byte(start + 2) == 97 && input_byte(start + 3) == 105 && input_byte(start + 4) == 116 {
+            return 81; // "await"
+        }
+        if input_byte(start) == 98 && input_byte(start + 1) == 114 && input_byte(start + 2) == 101 && input_byte(start + 3) == 97 && input_byte(start + 4) == 107 {
+            return 82; // "break"
+        }
+        if input_byte(start) == 99 && input_byte(start + 1) == 97 && input_byte(start + 2) == 116 && input_byte(start + 3) == 99 && input_byte(start + 4) == 104 {
+            return 83; // "catch"
+        }
+        if input_byte(start) == 99 && input_byte(start + 1) == 111 && input_byte(start + 2) == 110 && input_byte(start + 3) == 115 && input_byte(start + 4) == 116 {
+            return 84; // "const"
+        }
+        if input_byte(start) == 100 && input_byte(start + 1) == 101 && input_byte(start + 2) == 99 && input_byte(start + 3) == 51 && input_byte(start + 4) == 50 {
+            return 85; // "dec32"
+        }
+        if input_byte(start) == 100 && input_byte(start + 1) == 101 && input_byte(start + 2) == 99 && input_byte(start + 3) == 54 && input_byte(start + 4) == 52 {
+            return 86; // "dec64"
+        }
+        if input_byte(start) == 100 && input_byte(start + 1) == 101 && input_byte(start + 2) == 102 && input_byte(start + 3) == 101 && input_byte(start + 4) == 114 {
+            return 87; // "defer"
+        }
+        if input_byte(start) == 102 && input_byte(start + 1) == 97 && input_byte(start + 2) == 108 && input_byte(start + 3) == 115 && input_byte(start + 4) == 101 {
+            return 89; // "false"
+        }
+        if input_byte(start) == 105 && input_byte(start + 1) == 115 && input_byte(start + 2) == 105 && input_byte(start + 3) == 122 && input_byte(start + 4) == 101 {
+            return 90; // "isize"
+        }
+        if input_byte(start) == 109 && input_byte(start + 1) == 97 && input_byte(start + 2) == 99 && input_byte(start + 3) == 114 && input_byte(start + 4) == 111 {
+            return 91; // "macro"
+        }
+        if input_byte(start) == 109 && input_byte(start + 1) == 97 && input_byte(start + 2) == 116 && input_byte(start + 3) == 99 && input_byte(start + 4) == 104 {
+            return 92; // "match"
+        }
+        if input_byte(start) == 112 && input_byte(start + 1) == 97 && input_byte(start + 2) == 110 && input_byte(start + 3) == 105 && input_byte(start + 4) == 99 {
+            return 93; // "panic"
+        }
+        if input_byte(start) == 115 && input_byte(start + 1) == 117 && input_byte(start + 2) == 112 && input_byte(start + 3) == 101 && input_byte(start + 4) == 114 {
+            return 94; // "super"
+        }
+        if input_byte(start) == 119 && input_byte(start + 1) == 104 && input_byte(start + 2) == 101 && input_byte(start + 3) == 114 && input_byte(start + 4) == 101 {
+            return 95; // "where"
+        }
+        if input_byte(start) == 121 && input_byte(start + 1) == 105 && input_byte(start + 2) == 101 && input_byte(start + 3) == 108 && input_byte(start + 4) == 100 {
+            return 96; // "yield"
+        }
+        if input_byte(start) == 78 && input_byte(start + 1) == 101 && input_byte(start + 2) == 118 && input_byte(start + 3) == 101 && input_byte(start + 4) == 114 {
+            return 97; // "Never"
+        }
+        if input_byte(start) == 83 && input_byte(start + 1) == 105 && input_byte(start + 2) == 122 && input_byte(start + 3) == 101 && input_byte(start + 4) == 100 {
+            return 98; // "Sized"
         }
     }
     if span_len == 6 {
@@ -71,6 +257,90 @@ fn keyword_kind(start: i64, span_len: i64) -> i64 {
         }
         if input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 116 && input_byte(start + 3) == 117 && input_byte(start + 4) == 114 && input_byte(start + 5) == 110 {
             return 7; // "return"
+        }
+        if input_byte(start) == 101 && input_byte(start + 1) == 102 && input_byte(start + 2) == 102 && input_byte(start + 3) == 101 && input_byte(start + 4) == 99 && input_byte(start + 5) == 116 {
+            return 99; // "effect"
+        }
+        if input_byte(start) == 101 && input_byte(start + 1) == 120 && input_byte(start + 2) == 116 && input_byte(start + 3) == 101 && input_byte(start + 4) == 114 && input_byte(start + 5) == 110 {
+            return 100; // "extern"
+        }
+        if input_byte(start) == 101 && input_byte(start + 1) == 110 && input_byte(start + 2) == 115 && input_byte(start + 3) == 117 && input_byte(start + 4) == 114 && input_byte(start + 5) == 101 {
+            return 88; // "ensure"
+        }
+        if input_byte(start) == 104 && input_byte(start + 1) == 111 && input_byte(start + 2) == 115 && input_byte(start + 3) == 116 && input_byte(start + 4) == 101 {
+            return 101; // "hosted"
+        }
+        if input_byte(start) == 109 && input_byte(start + 1) == 111 && input_byte(start + 2) == 100 && input_byte(start + 3) == 117 && input_byte(start + 4) == 108 {
+            return 103; // "module"
+        }
+        if input_byte(start) == 111 && input_byte(start + 1) == 112 && input_byte(start + 2) == 97 && input_byte(start + 3) == 113 && input_byte(start + 4) == 117 {
+            return 104; // "opaque"
+        }
+        if input_byte(start) == 115 && input_byte(start + 1) == 99 && input_byte(start + 2) == 114 && input_byte(start + 3) == 105 && input_byte(start + 4) == 112 {
+            return 105; // "script"
+        }
+        if input_byte(start) == 115 && input_byte(start + 1) == 116 && input_byte(start + 2) == 97 && input_byte(start + 3) == 116 && input_byte(start + 4) == 105 {
+            return 106; // "static"
+        }
+        if input_byte(start) == 116 && input_byte(start + 1) == 121 && input_byte(start + 2) == 112 && input_byte(start + 3) == 101 && input_byte(start + 4) == 111 && input_byte(start + 5) == 102 {
+            return 107; // "typeof"
+        }
+        if input_byte(start) == 117 && input_byte(start + 1) == 110 && input_byte(start + 2) == 115 && input_byte(start + 3) == 97 && input_byte(start + 4) == 102 {
+            return 108; // "unsafe"
+        }
+        if input_byte(start) == 100 && input_byte(start + 1) == 101 && input_byte(start + 2) == 99 && input_byte(start + 3) == 49 && input_byte(start + 4) == 50 && input_byte(start + 5) == 56 {
+            return 110; // "dec128"
+        }
+    }
+    if span_len == 7 {
+        if input_byte(start) == 105 && input_byte(start + 1) == 115 && input_byte(start + 2) == 111 && input_byte(start + 3) == 108 && input_byte(start + 4) == 97 && input_byte(start + 5) == 116 && input_byte(start + 6) == 101 {
+            return 102; // "isolate"
+        }
+        if input_byte(start) == 109 && input_byte(start + 1) == 97 && input_byte(start + 2) == 110 && input_byte(start + 3) == 97 && input_byte(start + 4) == 103 && input_byte(start + 5) == 101 {
+            return 111; // "managed"
+        }
+        if input_byte(start) == 112 && input_byte(start + 1) == 97 && input_byte(start + 2) == 99 && input_byte(start + 3) == 107 && input_byte(start + 4) == 97 && input_byte(start + 5) == 103 {
+            return 113; // "package"
+        }
+        if input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 113 && input_byte(start + 3) == 117 && input_byte(start + 4) == 105 && input_byte(start + 5) == 114 {
+            return 114; // "require"
+        }
+    }
+    if span_len == 8 {
+        if input_byte(start) == 99 && input_byte(start + 1) == 111 && input_byte(start + 2) == 110 && input_byte(start + 3) == 116 && input_byte(start + 4) == 105 && input_byte(start + 5) == 110 && input_byte(start + 6) == 117 && input_byte(start + 7) == 101 {
+            return 115; // "continue"
+        }
+        if input_byte(start) == 114 && input_byte(start + 1) == 101 && input_byte(start + 2) == 108 && input_byte(start + 3) == 97 && input_byte(start + 4) == 116 && input_byte(start + 5) == 105 && input_byte(start + 6) == 111 && input_byte(start + 7) == 110 {
+            return 116; // "relation"
+        }
+        if input_byte(start) == 111 && input_byte(start + 1) == 118 && input_byte(start + 2) == 101 && input_byte(start + 3) == 114 && input_byte(start + 4) == 114 && input_byte(start + 5) == 105 && input_byte(start + 6) == 100 && input_byte(start + 7) == 101 {
+            return 112; // "override"
+        }
+        if input_byte(start) == 118 && input_byte(start + 1) == 101 && input_byte(start + 2) == 114 && input_byte(start + 3) == 105 && input_byte(start + 4) == 102 && input_byte(start + 5) == 105 && input_byte(start + 6) == 101 && input_byte(start + 7) == 100 {
+            return 117; // "verified"
+        }
+    }
+    if span_len == 9 {
+        if input_byte(start) == 97 && input_byte(start + 1) == 100 && input_byte(start + 2) == 100 && input_byte(start + 3) == 114 && input_byte(start + 4) == 115 && input_byte(start + 5) == 112 && input_byte(start + 6) == 97 && input_byte(start + 7) == 99 && input_byte(start + 8) == 101 {
+            return 118; // "addrspace"
+        }
+    }
+    if span_len == 10 {
+        if input_byte(start) == 98 && input_byte(start + 1) == 97 && input_byte(start + 2) == 114 && input_byte(start + 3) == 101 && input_byte(start + 4) == 95 && input_byte(start + 5) == 109 && input_byte(start + 6) == 101 && input_byte(start + 7) == 116 && input_byte(start + 8) == 97 && input_byte(start + 9) == 108 {
+            return 121; // "bare_metal"
+        }
+        if input_byte(start) == 112 && input_byte(start + 1) == 101 && input_byte(start + 2) == 114 && input_byte(start + 3) == 115 && input_byte(start + 4) == 105 && input_byte(start + 5) == 115 && input_byte(start + 6) == 116 && input_byte(start + 7) == 101 && input_byte(start + 8) == 110 && input_byte(start + 9) == 116 {
+            return 120; // "persistent"
+        }
+    }
+    if span_len == 11 {
+        if input_byte(start) == 100 && input_byte(start + 1) == 105 && input_byte(start + 2) == 115 && input_byte(start + 3) == 116 && input_byte(start + 4) == 114 && input_byte(start + 5) == 105 && input_byte(start + 6) == 98 && input_byte(start + 7) == 117 && input_byte(start + 8) == 116 && input_byte(start + 9) == 101 && input_byte(start + 10) == 100 {
+            return 119; // "distributed"
+        }
+    }
+    if span_len == 12 {
+        if input_byte(start) == 116 && input_byte(start + 1) == 104 && input_byte(start + 2) == 114 && input_byte(start + 3) == 101 && input_byte(start + 4) == 97 && input_byte(start + 5) == 100 && input_byte(start + 6) == 95 && input_byte(start + 7) == 108 && input_byte(start + 8) == 111 && input_byte(start + 9) == 99 && input_byte(start + 10) == 97 && input_byte(start + 11) == 108 {
+            return 122; // "thread_local"
         }
     }
     return 1; // generic ident

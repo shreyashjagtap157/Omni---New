@@ -1,5 +1,6 @@
 //! Cross-platform CLI integration tests for the Omni driver.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -9,10 +10,13 @@ struct TempTestDir {
     path: PathBuf,
 }
 
+static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl TempTestDir {
     fn new(label: &str) -> Self {
+        let id = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir()
-            .join(format!("omni-driver-cli-smoke-{}-{label}", std::process::id()));
+            .join(format!("omni-driver-cli-smoke-{}-{id}-{label}", std::process::id()));
         if path.exists() {
             std::fs::remove_dir_all(&path)
                 .expect("remove stale test directory owned by this process");
@@ -1152,6 +1156,218 @@ fn test_self_host_lexer_scans_float_literals() {
     );
 }
 
+/// Every Edition 1 keyword is classified by its keyword kind (not generic
+/// ident kind 1) under both backends, and interpreter/native agree on the
+/// emitted kind IDs. Feed a source containing every keyword via --source-bytes
+/// and assert each expected kind appears in the token stream.
+#[test]
+fn test_self_host_lexer_classifies_all_keywords() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let lexer = workspace_root.join("compiler").join("omni-selfhost").join("lexer.omni");
+    let temp = TempTestDir::new("lexer_keywords");
+
+    // Every Edition 1 keyword, separated by spaces so each is scanned as its
+    // own token. Kind IDs are documented in lexer.omni's header comment.
+    let keyword_source = b"fn let mut struct return if else while \
+        as in is i8 u8 \
+        cap dyn for f16 f32 f64 i16 i32 i64 not pub ref str try use u16 u32 u64 \
+        bool byte char bf16 enum f128 i128 impl loop move pure self true type u128 \
+        async await break catch const dec32 dec64 defer ensure false isize macro match panic super where yield \
+        Never Sized \
+        effect extern hosted isolate module opaque script static typeof unsafe Self \
+        dec128 managed override package require \
+        continue relation verified \
+        addrspace distributed persistent \
+        bare_metal \
+        thread_local";
+
+    let fixture = temp.path().join("keywords.bin");
+    std::fs::write(&fixture, keyword_source).expect("write keyword fixture");
+
+    // Expected (keyword spelling, kind ID) pairs, mirrored from lexer.omni.
+    let expected_kinds: &[(&str, i64)] = &[
+        ("fn", 3),
+        ("let", 4),
+        ("mut", 5),
+        ("struct", 6),
+        ("return", 7),
+        ("if", 8),
+        ("else", 9),
+        ("while", 10),
+        ("as", 42),
+        ("in", 43),
+        ("is", 44),
+        ("i8", 45),
+        ("u8", 46),
+        ("cap", 47),
+        ("dyn", 48),
+        ("for", 49),
+        ("f16", 50),
+        ("f32", 51),
+        ("f64", 52),
+        ("i16", 53),
+        ("i32", 54),
+        ("i64", 55),
+        ("not", 56),
+        ("pub", 57),
+        ("ref", 58),
+        ("str", 59),
+        ("try", 60),
+        ("use", 61),
+        ("u16", 62),
+        ("u32", 63),
+        ("u64", 64),
+        ("bool", 65),
+        ("byte", 66),
+        ("char", 67),
+        ("bf16", 68),
+        ("enum", 69),
+        ("f128", 70),
+        ("i128", 71),
+        ("impl", 72),
+        ("loop", 73),
+        ("move", 74),
+        ("pure", 75),
+        ("self", 76),
+        ("true", 77),
+        ("type", 78),
+        ("u128", 79),
+        ("async", 80),
+        ("await", 81),
+        ("break", 82),
+        ("catch", 83),
+        ("const", 84),
+        ("dec32", 85),
+        ("dec64", 86),
+        ("defer", 87),
+        ("ensure", 88),
+        ("false", 89),
+        ("isize", 90),
+        ("macro", 91),
+        ("match", 92),
+        ("panic", 93),
+        ("super", 94),
+        ("where", 95),
+        ("yield", 96),
+        ("Never", 97),
+        ("Sized", 98),
+        ("effect", 99),
+        ("extern", 100),
+        ("hosted", 101),
+        ("isolate", 102),
+        ("module", 103),
+        ("opaque", 104),
+        ("script", 105),
+        ("static", 106),
+        ("typeof", 107),
+        ("unsafe", 108),
+        ("Self", 109),
+        ("dec128", 110),
+        ("managed", 111),
+        ("override", 112),
+        ("package", 113),
+        ("require", 114),
+        ("continue", 115),
+        ("relation", 116),
+        ("verified", 117),
+        ("addrspace", 118),
+        ("distributed", 119),
+        ("persistent", 120),
+        ("bare_metal", 121),
+        ("thread_local", 122),
+    ];
+
+    fn run_lexer_on_fixture(
+        workspace_root: &Path,
+        lexer: &Path,
+        fixture: &Path,
+        temp_dir: &Path,
+        native: bool,
+    ) -> Vec<i64> {
+        if !native {
+            let output = Command::new(DRIVER)
+                .arg("--source-bytes")
+                .arg(fixture)
+                .arg(lexer)
+                .current_dir(workspace_root)
+                .output()
+                .expect("driver must be launchable");
+            assert!(
+                output.status.success(),
+                "interpreter lexer must succeed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let mut ints = extract_all_ints(&String::from_utf8_lossy(&output.stdout));
+            assert!(!ints.is_empty(), "lexer must print a token stream");
+            ints.pop(); // drop trailing "Exit code: N"
+            return ints;
+        }
+
+        let object = temp_dir.join("lexer.o");
+        let executable = temp_dir.join("lexer");
+        let native_output = Command::new(DRIVER)
+            .arg("--native")
+            .arg("--output")
+            .arg(&object)
+            .arg("--source-bytes")
+            .arg(fixture)
+            .arg(lexer)
+            .current_dir(workspace_root)
+            .output()
+            .expect("driver must be launchable");
+        assert!(
+            native_output.status.success(),
+            "native lexer compilation must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&native_output.stdout),
+            String::from_utf8_lossy(&native_output.stderr)
+        );
+        let link_status = Command::new("cc")
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("system C linker is required for native differential execution");
+        assert!(link_status.success(), "native lexer link failed");
+        let run = Command::new(&executable).output().expect("linked native lexer must run");
+        assert!(
+            run.status.success(),
+            "native lexer execution must succeed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        extract_all_ints(&String::from_utf8_lossy(&run.stdout))
+    }
+
+    let interp_ints = run_lexer_on_fixture(&workspace_root, &lexer, &fixture, temp.path(), false);
+    let native_ints = run_lexer_on_fixture(&workspace_root, &lexer, &fixture, temp.path(), true);
+
+    // Extract token kinds (every third int: kind, start, length triples).
+    let interp_kinds: HashSet<i64> = interp_ints.iter().step_by(3).copied().collect();
+    let native_kinds: HashSet<i64> = native_ints.iter().step_by(3).copied().collect();
+
+    // Backend agreement on the full kind set.
+    assert_eq!(
+        interp_kinds, native_kinds,
+        "interpreter and native lexer keyword kind sets disagree:\ninterpreter: {:?}\nnative: {:?}",
+        interp_kinds, native_kinds
+    );
+
+    // Every expected keyword kind must appear under both backends.
+    for &(keyword, kind) in expected_kinds {
+        assert!(
+            interp_kinds.contains(&kind),
+            "interpreter must emit kind {kind} for keyword {keyword:?}, got {:?}",
+            interp_kinds
+        );
+        assert!(
+            native_kinds.contains(&kind),
+            "native must emit kind {kind} for keyword {keyword:?}, got {:?}",
+            native_kinds
+        );
+    }
+}
+
 #[test]
 fn test_native_names_agrees_with_interpreter_on_real_source() {
     assert_self_host_component_agrees("names", 2550016);
@@ -1212,13 +1428,17 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     // token-stream mode (parser.omni `is_token_kind`) so the lexer's output
     // is genuinely consumed as tokens, not re-tokenized as source text.
     let stream_path = temp.path().join("token_stream.omni");
-    let token_kinds: Vec<u8> = interp_ints.iter().step_by(3).map(|&n| n as u8).collect();
-    assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
+    let all_kinds: Vec<u8> = interp_ints.iter().step_by(3).map(|&n| n as u8).collect();
     assert!(
-        token_kinds.iter().all(|&k| k <= 41),
-        "every lexer token kind must be a valid lexer kind (0-41), got {:?}",
-        token_kinds
+        all_kinds.iter().all(|&k| k <= 122),
+        "every lexer token kind must be a valid lexer kind (0-122), got {:?}",
+        all_kinds
     );
+    // Only kinds 0-41 (idents, literals, operators, EOF) can be parsed as a
+    // program fragment by the parser's source-bytes mode; keyword kinds 42-122
+    // are structural and don't form valid programs in arbitrary sequences.
+    let token_kinds: Vec<u8> = all_kinds.into_iter().filter(|&k| k <= 41).collect();
+    assert!(!token_kinds.is_empty(), "lexer must emit at least one parser-safe token kind");
     std::fs::write(&stream_path, &token_kinds).expect("write token stream");
 
     // Parser under interpreter with source-bytes override.
@@ -1414,13 +1634,17 @@ fn test_self_host_lexer_to_parser_chain_with_string_char_and_float_literals_agre
 
     // Build the token-kind stream from the lexer output and feed it to the
     // parser via --source-bytes under both backends.
-    let token_kinds: Vec<u8> = lit_interp.iter().step_by(3).map(|&n| n as u8).collect();
-    assert!(!token_kinds.is_empty(), "lexer must emit at least one token kind");
+    let all_kinds: Vec<u8> = lit_interp.iter().step_by(3).map(|&n| n as u8).collect();
     assert!(
-        token_kinds.iter().all(|&k| k <= 41),
-        "every lexer token kind must be a valid lexer kind (0-41), got {:?}",
-        token_kinds
+        all_kinds.iter().all(|&k| k <= 122),
+        "every lexer token kind must be a valid lexer kind (0-122), got {:?}",
+        all_kinds
     );
+    // Only kinds 0-41 (idents, literals, operators, EOF) can be parsed as a
+    // program fragment by the parser's source-bytes mode; keyword kinds 42-122
+    // are structural and don't form valid programs in arbitrary sequences.
+    let token_kinds: Vec<u8> = all_kinds.into_iter().filter(|&k| k <= 41).collect();
+    assert!(!token_kinds.is_empty(), "lexer must emit at least one parser-safe token kind");
     let stream_path = temp.path().join("token_stream.omni");
     std::fs::write(&stream_path, &token_kinds).expect("write token stream");
 
