@@ -1,13 +1,13 @@
 # Omni — Local Continuation Handoff
 
-**Checkpoint:** 2026-11-23  
+**Checkpoint:** 2026-12-14  
 **Repository:** https://github.com/shreyashjagtap157/Omni---New  
-**Branch policy:** branches and worktrees authorized per owner overrides O1–O5 (docs/adr/0004-owner-authorized-workflow-overrides.md); history is never rewritten. (Supersedes this document's former main-only wording; this handoff is otherwise historical as of 2026-11-23 — recheck live CI and inventory before acting.)  
+**Branch policy:** branches and worktrees authorized per owner overrides O1–O5 (docs/adr/0004-owner-authorized-workflow-overrides.md); history is never rewritten. (Supersedes this document's former main-only wording; this handoff is refreshed 2026-12-14 — recheck live CI and inventory before acting.)  
 **Remote HEAD when prepared:** \`24b906b6ff9dfd05aa0b83213aaadef124d2f681\` (origin/main)  
 **Expected local path:** \`C:\Users\siddh\Downloads\ABC\Omni---New\`  
 **Pinned Rust:** 1.95.0; workspace has 30 members (verified via cargo metadata).
 
-> This document supersedes older status notes in this file. The current native indirect-call implementation is committed but not validated; do not treat the current CI failure as a pass.
+> This document supersedes older status notes in this file. macOS CI for PR #49 is the open gate; do not treat any macOS result as a pass until a green hosted-runner run is observed on the exact commit under review.
 
 ## Mission
 
@@ -67,20 +67,24 @@ The linear history through \`24b906b\` (origin/main) includes:
 - Eleven Edition 1 conformance cases registered as an \`omni-driver\` Cargo test target; full workspace test suite green on Windows/Linux.
 - Typed function-pointer work: exact FnPtr signature derivation in MIR verification, typed indirect-call argument/result checking, pointer-sized native ABI/storage, Cranelift indirect-call emission and module-managed function-address relocation.
 - New native regression inspects a real object and exported entry symbol; \`object 0.36.7\` is a dev dependency with platform object readers enabled.
-- PIC Mach-O on macOS (is_pic=true) for arm64; embedded data objects declared Linkage::Export so Apple ld64 binds ARM64_RELOC_GOT_LOAD_* GOT slots.
+- PIC Mach-O on macOS (is_pic gated to `target_arch = "aarch64"` after x86_64 CI evidence); embedded data objects reverted to `Linkage::Local` after `Export` failed on x86_64 macOS (run 49243398602) — see "Exact current CI state".
 
-Key commits through \`24b906b\`: \`0cc9658\`, \`73737ab\`, \`82c7568\`, \`d45f96f\`, \`c5a146c\`, \`9c302c3\`, \`cafcfcc\`, \`8476001\`, \`1289f13\`, \`1681faf\`, \`0c931d7\`, \`1bd6b4c\`, \`275a183\`, \`a941654\`, \`78d7a5c\`, \`d324a85\`, plus in-flight work on branch \`fix/macho-hidden-data-linkage\` (PR #49). Inspect the full history and patches; this list is only an index.
+Key commits through \`24b906b\`: \`0cc9658\`, \`73737ab\`, \`82c7568\`, \`d45f96f\`, \`c5a146c\`, \`9c302c3\`, \`cafcfcc\`, \`8476001\`, \`1289f13\`, \`1681faf\`, \`0c931d7\`, \`1bd6b4c\`, \`275a183\`, \`a941654\`, \`78d7a5c\`, \`d324a85\`, plus in-flight work on branch \`fix/macho-hidden-data-linkage\` (PR #49): \`89e413a\`, \`e4baf3f\`, \`7ec8958\`, \`fee2a4a\`, \`6f41f56\`. Inspect the full history and patches; this list is only an index.
 
 ## Exact current CI state
 
-At \`24b906b\` (origin/main), with in-flight PR #49 (branch \`fix/macho-hidden-data-linkage\`, commit \`89e413a\`):
+PR #49 (branch `fix/macho-hidden-data-linkage`) history of the macOS embedded-data investigation:
 
-- Windows Validate: **pass**; full `cargo test --workspace --locked` green locally (all suites).
-- Linux Validate: **pass** on PR #49 CI (run 49230518753).
-- macOS Validate: **FAIL** on PR #49 CI — native binaries still read zero/garbage from embedded `__omni_source_bytes` under Apple ld64. The `Linkage::Export` change (commit `89e413a`) is the current hypothesis; macOS CI result pending. Cannot be reproduced on this Windows host (no Apple silicon / ld64).
-- Strict Clippy, CodeQL, Cargo Audit, build: **pass**.
-- `cargo fmt --all -- --check`: clean.
-- Formatting and zero-byte-native-object blockers from the `d324a85` state are resolved; remaining blocker is macOS PIC data-symbol GOT binding only.
+- `89e413a` (on main, via PR #49): embedded data objects `Linkage::Hidden` → `Export` + unconditional \`is_pic = true\`. Windows + Linux green; **macOS FAIL** (run 49243398602) — \`test_input_i64_reads_little_endian_word_from_source_bytes\` and all native tests reading `__omni_source_bytes` read zero/garbage.
+- Root-cause finding: macOS CI runners are **x86_64 Intel** (GitHub public runners), not arm64. My arm64 GOT binding hypothesis (\`ARM64_RELOC_GOT_LOAD_*\` + fully-external symbol) does not apply to x64 PIC, which uses \`GOTPCREL\`.
+- `7ec8958`: gated \`is_pic\` to \`all(target_os = "macos", target_arch = "aarch64")\`. Windows + Linux green; **macOS FAIL** again (run 49253990881) — so PIC was not the x64 failure mechanism.
+- `fee2a4a`: reverted embedded data objects to \`Linkage::Local\` and kept PIC gated to arm64 only — restores the exact pre-\`24b906b\` codegen path for x64 macOS in which these tests were green. CI run 49286902217 pending at time of writing.
+- `6f41f56`: docs-only — discrepancy register reconciled (D-003 resolved, D-004 recorded).
+- Cannot reproduce locally: no Apple hardware / ld64 on this Windows host; macOS hosted-runner CI is the only arbiter.
+
+Other PR #49 state: Windows Validate **pass**, Linux Validate **pass** (run 49286902217), strict Clippy / CodeQL / Cargo Audit **pass**, `cargo fmt --check` clean, local `cargo test --workspace --locked` green (Windows), strict inventory validator 7/7.
+
+Discrepancy register status (see DISCREPANCY_REGISTER.md): D-003 (Windows toolchain/CI) **resolved** 2026-12-14; D-004 (inventory overclaims) **resolved** 2026-12-14; D-001 (VIBE-GRAM EBNF comment contradicts ADR-0003 — requires explicit approval, rebinds \`spec_tree_sha256\`) **open, blocked on owner approval**; D-002 (ADR-0002 proposed, not accepted) **open, owner decision**; D-005 (567 rules all Candidate) **open, evidence gap**.
 
 Memory-model suites passed (12/12 and 26/26); strict inventory tests passed (7/7).
 
@@ -106,7 +110,7 @@ Re-audit these claims before treating them as final:
 - **ADR-0002:** Alternative C is accepted, but formal owner-attested qualification remains outstanding. Never fabricate or reuse a qualification record across commits.
 - COMP-017 is a duplicate of COMP-011; COMP-018 is not registered. Both remain excluded from the 26-item denominator unless the authoritative registry formally changes.
 
-README currently names old baseline \`82c7568\`; refresh its status paragraph and other stale docs only from verified current evidence. Keep historical snapshots clearly labelled.
+README status paragraph refreshed 2026-12-14 to the corrected 22/2/1/1 inventory counts. Keep historical snapshots clearly labelled; refresh stale docs only from verified current evidence.
 
 ## Local execution sequence
 
@@ -146,3 +150,10 @@ README currently names old baseline \`82c7568\`; refresh its status paragraph an
 - Keep temporary outputs minimal and remove stale target/build outputs before local testing.
 
 **Next milestone:** synchronize the user's local repository to the then-current \`origin/main\`, record its state, clean stale build output, fix formatting and the zero-byte native object failure, then get the complete multi-OS workflow green before moving to the next specification-backed language subsystem.
+
+**Resolution of the "next milestone" blocker (2026-12-14):** get PR #49 merged with a green macOS Validate on the exact merge commit, then close H0 (truthful baseline: inventory/register/handoff all reconciled to live CI evidence). After that, select the next H1 work item by dependency order. If macOS Validate on `fee2a4a`/`6f41f56` remains red, escalate to the owner: the host has no Apple hardware, and the options are (a) keep iterating via hosted CI, (b) treat macOS as a known limitation for H0 with COMP-020 remaining Partial, or (c) owner provides Apple-silicon/macOS access to debug ld64 binding directly.
+
+**Open owner decisions:**
+- D-001: approve rewording the VIBE-GRAM comment in `spec/grammar/omni-edition1.ebnf` (cannot be done unilaterally; rebinds `spec_tree_sha256` in the manifest and foundation gate).
+- D-002: accept or reject ADR-0002 (foundation-gate qualification definition).
+- COMP-020 completion criteria (macOS qualification evidence) and H0 exit-criteria sign-off.
