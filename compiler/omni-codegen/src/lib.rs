@@ -40,12 +40,12 @@ const BUILTINS: &[&str] = &[
 /// builtins are not natively implemented yet because `String` has no native
 /// ABI representation; they lower to their "unreadable" defaults.
 struct BuiltinState {
-    // Embedded data objects are declared `Linkage::Hidden` (private-external),
-    // never `Linkage::Local`: a PIC reference to a data symbol goes through the
-    // GOT (`ARM64_RELOC_GOT_LOAD_*` on Mach-O), and a GOT relocation against a
-    // plain local symbol leaves the slot unbound, so the linked binary loads
-    // garbage at run time. Hidden keeps the symbol unexported while giving
-    // Mach-O the external linkage GOT relocations require.
+    // Embedded data objects are declared `Linkage::Export` (fully external,
+    // dynamic), never `Linkage::Local` or `Linkage::Hidden`: a PIC reference
+    // to a data symbol goes through the Mach-O GOT
+    // (`ARM64_RELOC_GOT_LOAD_PAGE21/PAGEOFF12`), and Apple's ld64 only binds
+    // a GOT slot for a fully-external symbol; `N_PEXT` (Hidden) slots stay
+    // unbound, so the linked binary reads zero/garbage from __omni_source_bytes.
     /// Imported `printf` for `print_int`, declared lazily on first use.
     printf_func: Option<FuncId>,
     /// Embedded `"%lld\n\0"` format string for `print_int`, declared lazily.
@@ -95,7 +95,7 @@ impl BuiltinState {
             .declare_function("printf", Linkage::Import, &printf_signature)
             .map_err(|e| format!("Builtin declaration error: {}", e))?;
         let data = module
-            .declare_data("__omni_format_printf", Linkage::Hidden, false, false)
+            .declare_data("__omni_format_printf", Linkage::Export, false, false)
             .map_err(|e| format!("Builtin data declaration error: {}", e))?;
         self.printf_func = Some(func);
         self.format_data = Some(data);
@@ -110,7 +110,7 @@ impl BuiltinState {
             return Ok(data);
         }
         let data = module
-            .declare_data("__omni_mode_fopen", Linkage::Hidden, false, false)
+            .declare_data("__omni_mode_fopen", Linkage::Export, false, false)
             .map_err(|e| format!("Builtin data declaration error: {e}"))?;
         self.mode_data = Some(data);
         Ok(data)
@@ -130,8 +130,8 @@ impl BuiltinState {
         let data_id = module
             .declare_data(
                 &format!("__omni_path_{}", path.replace(|c: char| !c.is_alphanumeric(), "_")),
-                // See `BuiltinState` for why data objects are Hidden, never Local.
-                Linkage::Hidden,
+                // See `BuiltinState` for why data objects are Export, never Local/Hidden.
+                Linkage::Export,
                 false,
                 false,
             )
@@ -537,7 +537,7 @@ fn compile_mir_program(
     if !source_bytes.is_empty() {
         builtins.source_data = Some(
             module
-                .declare_data("__omni_source_bytes", Linkage::Hidden, false, false)
+                .declare_data("__omni_source_bytes", Linkage::Export, false, false)
                 .map_err(|e| format!("Builtin data declaration error: {}", e))?,
         );
     }
