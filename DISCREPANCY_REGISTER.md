@@ -1,8 +1,8 @@
 # Omni Discrepancy Register
 
 **Repository:** C:\Users\siddh\Downloads\ABC\Omni---New  
-**Branch:** main (up to date with origin/main)  
-**HEAD:** 27c5565  
+**Branch:** fix/macho-hidden-data-linkage (integration: main @ 24b906b)  
+**HEAD:** fee2a4a (branch) / 24b906b (main)  
 **Created:** 2026-11-19  
 **Status:** Active — open items require governed resolution, not unilateral edits
 
@@ -89,7 +89,7 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 **Required authority:** Implementation decision within delegated authority (adding a target and CI), but must be coordinated with the Windows installer/distribution work.
 
-**Decision (this session):** Recorded. To be addressed during Windows platform qualification work.
+**Resolution (2026-12-14, verified):** RESOLVED. `rust-toolchain.toml` now declares `targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "riscv64gc-unknown-none-elf"]`; `.github/workflows/ci.yml` runs `validate-windows` on `windows-latest` and `validate-macos` on `macos-latest` (with macOS gated as experimental compatibility, Windows as required platform per the gate-readiness job). COMP-005 (toolchain target), COMP-006 (Windows CI pipeline) and COMP-022 (Windows installer qualification) are marked Verified in IMPLEMENTATION_INVENTORY.md.
 
 ---
 
@@ -107,6 +107,8 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 **Classification:** Inventory correction. No product bytes changed.
 
 **Decision (this session):** Correct IMPLEMENTATION_INVENTORY.md entries to reflect these findings.
+
+**Resolution (2026-12-14, verified):** Items 1 and 2 addressed. Inventory corrected and reconciled: COMP-021 downgraded Verified→Partial (no RC-cycle evidence exists); totals now 22 Verified / 2 Partial (COMP-020, COMP-021) / 1 Accepted / 1 Blocked. Strict inventory validator (`ci/tests/test_validate_inventory_strict.py`) updated to the corrected counts; 7/7 tests pass locally. COMP-020 remains Partial pending green macOS CI at a current commit. Items 3 and 4 remain OPEN, tracked as D-001 (EBNF comment rebind — requires explicit approval; would rebind `spec_tree_sha256`) and D-002 (ADR-0002 acceptance — owner decision). No normative bytes were changed.
 
 ---
 
