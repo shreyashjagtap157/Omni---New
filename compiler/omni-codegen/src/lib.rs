@@ -41,11 +41,12 @@ const BUILTINS: &[&str] = &[
 /// ABI representation; they lower to their "unreadable" defaults.
 struct BuiltinState {
     // Embedded data objects are declared `Linkage::Export` (fully external,
-    // dynamic), never `Linkage::Local` or `Linkage::Hidden`: a PIC reference
-    // to a data symbol goes through the Mach-O GOT
-    // (`ARM64_RELOC_GOT_LOAD_PAGE21/PAGEOFF12`), and Apple's ld64 only binds
-    // a GOT slot for a fully-external symbol; `N_PEXT` (Hidden) slots stay
-    // unbound, so the linked binary reads zero/garbage from __omni_source_bytes.
+    // dynamic). On arm64 macOS PIC, a `symbol_value` reference to a data
+    // symbol goes through the Mach-O GOT (`ARM64_RELOC_GOT_LOAD_*`), and
+    // Apple's ld64 only binds GOT slots for fully-external symbols;
+    // `N_PEXT`/`Hidden` slots stay unbound and the linked binary reads
+    // zero/garbage from __omni_source_bytes. On non-PIC targets (x64 macOS,
+    // Linux, Windows) absolute addressing is used, so linkage is harmless.
     /// Imported `printf` for `print_int`, declared lazily on first use.
     printf_func: Option<FuncId>,
     /// Embedded `"%lld\n\0"` format string for `print_int`, declared lazily.
@@ -509,9 +510,14 @@ fn compile_mir_program(
     flag_builder.set("opt_level", "speed").map_err(|e| e.to_string())?;
     // Mach-O arm64 rejects absolute relocations in executable text segments
     // ("illegal text relocations"), so emit position-independent code there.
-    // The emitter always targets the host triple, so gate on the host OS.
+    // x86_64 macOS and all other targets use absolute relocations (fine for
+    // executables), so PIC is gated to arm64 macOS only. The emitter targets
+    // the host triple, so gate on target OS/arch.
     flag_builder
-        .set("is_pic", if cfg!(target_os = "macos") { "true" } else { "false" })
+        .set(
+            "is_pic",
+            if cfg!(all(target_os = "macos", target_arch = "aarch64")) { "true" } else { "false" },
+        )
         .map_err(|e| e.to_string())?;
     let isa = cranelift_codegen::isa::lookup(Triple::host())
         .map_err(|e| format!("Target ISA error: {}", e))?
