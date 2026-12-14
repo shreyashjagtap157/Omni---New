@@ -39,6 +39,13 @@ const BUILTINS: &[&str] = &[
 /// through libc `printf` using an embedded format string. `read_file_*`
 /// builtins are not natively implemented yet because `String` has no native
 /// ABI representation; they lower to their "unreadable" defaults.
+//
+// On arm64 macOS PIC, a `symbol_value` reference to a data symbol goes through
+// the Mach-O GOT (`ARM64_RELOC_GOT_LOAD_PAGE21/PAGEOFF12`), and Apple's ld64
+// only binds GOT slots for fully-external symbols; `N_PEXT`/`Hidden`/`Local`
+// slots stay unbound, so the linked binary reads zero/garbage from embedded
+// data. `Linkage::Export` (fully external, dynamic) makes ld64 bind the GOT
+// slot. On non-PIC targets absolute addressing is used, so linkage is harmless.
 struct BuiltinState {
     /// Imported `printf` for `print_int`, declared lazily on first use.
     printf_func: Option<FuncId>,
@@ -89,7 +96,7 @@ impl BuiltinState {
             .declare_function("printf", Linkage::Import, &printf_signature)
             .map_err(|e| format!("Builtin declaration error: {}", e))?;
         let data = module
-            .declare_data("__omni_format_printf", Linkage::Local, false, false)
+            .declare_data("__omni_format_printf", Linkage::Export, false, false)
             .map_err(|e| format!("Builtin data declaration error: {}", e))?;
         self.printf_func = Some(func);
         self.format_data = Some(data);
@@ -104,7 +111,7 @@ impl BuiltinState {
             return Ok(data);
         }
         let data = module
-            .declare_data("__omni_mode_fopen", Linkage::Local, false, false)
+            .declare_data("__omni_mode_fopen", Linkage::Export, false, false)
             .map_err(|e| format!("Builtin data declaration error: {e}"))?;
         self.mode_data = Some(data);
         Ok(data)
@@ -124,7 +131,7 @@ impl BuiltinState {
         let data_id = module
             .declare_data(
                 &format!("__omni_path_{}", path.replace(|c: char| !c.is_alphanumeric(), "_")),
-                Linkage::Local,
+                Linkage::Export,
                 false,
                 false,
             )
@@ -535,7 +542,7 @@ fn compile_mir_program(
     if !source_bytes.is_empty() {
         builtins.source_data = Some(
             module
-                .declare_data("__omni_source_bytes", Linkage::Local, false, false)
+                .declare_data("__omni_source_bytes", Linkage::Export, false, false)
                 .map_err(|e| format!("Builtin data declaration error: {}", e))?,
         );
     }
