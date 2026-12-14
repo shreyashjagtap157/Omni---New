@@ -2,7 +2,7 @@
 
 **Checkpoint:** 2026-11-23  
 **Repository:** https://github.com/shreyashjagtap157/Omni---New  
-**Branch policy:** \`main\` only; no feature branches  
+**Branch policy:** branches and worktrees authorized per owner overrides O1–O5 (docs/adr/0004-owner-authorized-workflow-overrides.md); history is never rewritten. (Supersedes this document's former main-only wording; this handoff is otherwise historical as of 2026-11-23 — recheck live CI and inventory before acting.)  
 **Remote HEAD when prepared:** \`d324a85d9fc6189a34eec5177908397018adcf35\`  
 **Expected local path:** \`C:\Users\siddh\Downloads\ABC\Omni---New\`  
 **Pinned Rust:** 1.95.0; workspace currently has 31 members (verify from manifest).
@@ -154,7 +154,7 @@ README currently names old baseline \`82c7568\`; refresh its status paragraph an
 
 ## Non-negotiable operating rules
 
-- \`main\` only; no feature branches; preserve commit history; never force-push.
+- Branches/worktrees authorized per owner overrides O1–O5 (docs/adr/0004-owner-authorized-workflow-overrides.md); preserve commit history; never force-push.
 - No Sprites. Use GitHub Actions for hosted OS builds/tests.
 - No yolo/no blind deletion; preserve user changes and local data.
 - No speculative language semantics; adhere to normative Edition 1 and its registered requirements.
