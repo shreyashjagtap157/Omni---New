@@ -1,11 +1,13 @@
 # Omni Implementation Inventory
 
 
-> **Gate inventory reconciliation — 2026-11-29:** The fixed first-stage denominator is 26 unique requirements. The current evidence-backed inventory is **23 Verified / 1 Partial / 1 Accepted / 1 Blocked**. COMP-017 is excluded as a duplicate of COMP-011's full indirect-call emission scope; COMP-018 is excluded because no such requirement is registered. Neither exclusion is counted toward the 26 mandatory requirements.
+> **Gate inventory reconciliation — 2026-12-14:** The fixed first-stage denominator is 26 unique requirements. The current evidence-backed inventory is **22 Verified / 2 Partial (COMP-020, COMP-021) / 1 Accepted / 1 Blocked**. COMP-017 is excluded as a duplicate of COMP-011's full indirect-call emission scope; COMP-018 is excluded because no such requirement is registered. Neither exclusion is counted toward the 26 mandatory requirements.
+>
+> **COMP-021 downgraded Verified→Partial (2026-12-14):** no RC cycle has been executed (no tags, releases, artifacts or stabilization report exist), so the prior Verified claim was an overclaim. Verified totals in earlier log entries are historical snapshots and are superseded by this line.
 >
 > **COMP-019 is Verified:** `compiler/omni-build/src/main.rs` implements compilation orchestration (native object emission via `omni-driver --native`, C linker invocation, optional execution) with end-to-end build-orchestration and artifact-management tests (5 passing). `compiler/omni-pkg/src/main.rs` implements the manifest parser (`name`/`version`/`sources`/`deps`), `init`/`check`/`build`/`run` subcommands, `omni-build` discovery/delegation, and dependency name resolution/validation, with 15 passing tests. Build/package orchestration executes end-to-end (emit object → link executable → run → verify exit code). Registry-based dependency fetching/installation remains a tracked future enhancement outside COMP-019's build-orchestration scope. Strict inventory validator passes: no placeholder markers in either source file.
 >
-> **COMP-020 is Partial:** Linux/macOS compatibility requires current-commit hosted-runner CI evidence. Historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 7bd5253, results pending.
+> **COMP-020 is Partial:** Linux/macOS compatibility requires current-commit hosted-runner CI evidence. Windows and Linux validate green on PR #49; macOS Validate is the open gate (CI run for branch head pending at time of writing). Historical run 44746310922 (commit 8581706f) is not sufficient for current main.
 
 ## Status Tracking for Mandatory Inventory Items
 
@@ -50,7 +52,7 @@
 
 | ID | Item | Crate/Module | Tests/Evidence | Status |
 |----|------|-------------|----------------|--------|
-| COMP-020 | Linux/macOS compatibility | GitHub Actions | Needs current-commit hosted-runner CI evidence; historical run 44746310922 (commit 8581706f) is not sufficient for current main. CI triggered by push 7bd5253, results pending. | Partial |
+| COMP-020 | Linux/macOS compatibility | GitHub Actions | Needs current-commit hosted-runner CI evidence; historical run 44746310922 (commit 8581706f) is not sufficient for current main. Windows/Linux Validate green on PR #49; macOS Validate is the open gate (CI run for branch head pending at time of writing). | Partial |
 | COMP-021 | Release-candidate stabilization | BLD-006 | rc-stabilize.ps1 exists (clean-tree check, build, full test matrix, checksums/SBOM, installer qualify, report) but NO RC cycle has been executed: no git tags, no releases, no rc artifacts, no stabilization report. Closure: run rc-stabilize.ps1 against a clean tree, retain artifacts + report in `tools/omni-installer/rc-artifacts/`, and evidence-link the exact commit/toolchain. | Partial |
 
 
@@ -128,10 +130,10 @@
 
 | D-Entry | Issue | Resolution Status |
 |---------|-------|-------------------|
-| D-001 | VIBE-GRAM productions in normative EBNF vs. unratified Candidate 2/3 status | Editorial comment discrepancy; ADR-0003 boundary enforced; no bytes changed |
-| D-002 | Foundation gate status field vs. ADR-0002 | JSON declares qualified; ADR-0002 Alternative C accepted; technical/formal states separated via qualification-record.schema.json |
-| D-003 | rust-toolchain.toml targets omit Windows | Windows target added to rust-toolchain.toml |
-| D-004 | IMPLEMENTATION_INVENTORY.md contains known overclaims | 4 overclaims identified and corrected |
+| D-001 | VIBE-GRAM productions in normative EBNF vs. unratified Candidate 2/3 status | OPEN — blocked on owner approval (rebinding the EBNF comment rebinds `spec_tree_sha256`); ADR-0003 boundary enforced meanwhile; no bytes changed |
+| D-002 | Foundation gate status field vs. ADR-0002 | OPEN — blocked on owner decision; JSON declares qualified; ADR-0002 Alternative C accepted; technical/formal states separated via qualification-record.schema.json |
+| D-003 | rust-toolchain.toml targets omit Windows | RESOLVED 2026-12-14 — windows-msvc target declared; `validate-windows` and `validate-macos` jobs in ci.yml |
+| D-004 | IMPLEMENTATION_INVENTORY.md contains known overclaims | RESOLVED 2026-12-14 — COMP-021 downgraded Verified→Partial; counts 22/2/1/1; strict validator updated and passing |
 | D-005 | All 567 registry rules are Candidate; zero Ratified | Evidence gap, not contradiction; rule ratification is future milestone |
 
 ## Last Updated
@@ -141,3 +143,4 @@
 2026-12-14 (this session): COMP-021 downgraded Verified→Partial — rc-stabilize.ps1 exists but no RC cycle executed (no tags/releases/artifacts/report); closure = run rc-stabilize.ps1 on clean tree, retain artifacts + report. Inventory now 22 Verified / 2 Partial (COMP-020, COMP-021) / 1 Accepted / 1 Blocked / 26 Total.
 2026-11-29 (this session): COMP-019 remains Partial — omni-pkg (15 tests) and omni-build (5 tests) pass end-to-end but source evidence not fully substantiated per strict validator. COMP-020 Partial — historical CI run 44746310922 (commit 8581706f) not sufficient for current main. Inventory now 22 Verified / 2 Partial / 1 Accepted / 1 Blocked. Self-hosting README `read_file` Known Gap removed — native read_file implemented and covered by Edition 1 conformance tests.
 2026-11-30 (this session): Parser hash overflow fixed (% pos_mod() wrapping), infinite-loop guards added in main loop/parse_block/parse_struct, match_kind_src stream_mode support added, Let divergence added to type checker and MIR lowering. Chain test test_self_host_lexer_to_parser_chain_agrees passes. All operator conformance tests pass (38/38).
+2026-12-14 (this session): Discrepancy register reconciled (D-003, D-004 resolved; D-001/D-002/D-005 remain open with blockers recorded); README inventory counts corrected (23/1/1/1 → 22/2/1/1); handoff synced to 2026-12-14 evidence (PR #49 macOS gate pending). MacOS embedded-data investigation: macOS CI runners are x86_64 Intel; PIC gated to arm64 only; embedded data objects reverted to Linkage::Local (fee2a4a); awaiting hosted-runner verdict.
