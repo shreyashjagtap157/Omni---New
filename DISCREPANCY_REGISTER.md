@@ -99,7 +99,7 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 | # | Overclaim in inventory | Corrected finding |
 |---|---|---|
-| 1 | "20 crates" test count (TST-001) | Workspace has 25 members (18 compiler + 7 tooling), per live `Cargo.toml` |
+| 1 | "20 crates" test count (TST-001) | Workspace had 25 members (18 compiler + 7 tooling) at the time of the finding; live count is 30 members as of 2026-12-14 |
 | 2 | Single `Verified` source-to-executable based on "interpreter exit code 30 and native object emission only" | Tests DO link and run native executables via `cc`/`cl.exe` and verify exit codes (driver main.rs lines 2340-2358, 2526-2540, 2558-2572, etc.), but the public `--native` CLI flag emits an object file without linking. Link/run verified at test level, not through a user-facing CLI command. |
 | 3 | Normative EBNF (GOV-001) marked `Verified` | EBNF contains the unresolved VIBE-GRAM contradiction (D-001). Not cleanly Verified until governed resolution. |
 | 4 | Foundation gate marked "qualified" (GOV-003) | ADR-0002 is proposed, not accepted; formal sign-off unresolved (D-002). |

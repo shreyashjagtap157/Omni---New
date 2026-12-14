@@ -120,7 +120,7 @@ omni-effects)`. The machine legitimately needs the effect vocabulary (`EffectRow
 both are now re-exported through `omni-mir` — the machine's single declared feed — and the direct
 `omni-machine → omni-effects` and `omni-machine → omni-types` edges are removed. This keeps the
 `machine: {mir}` feed exact rather than widening it, and matches how `omni-codegen` already depends
-on `omni-effects` only from its test targets. Live state from the current topology gate: 25 members, 34 normal + 4 dev + 0 build +
+on `omni-effects` only from its test targets. Live state from the current topology gate (2026-12-14): 30 members, 50 normal + 4 dev + 0 build +
 10 infra internal edges, clean.
 
 ## Evidence schemas (0.0.0.8, `omni-evidence` + `spec/schemas/`)
