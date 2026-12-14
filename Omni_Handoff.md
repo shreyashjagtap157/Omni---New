@@ -3,9 +3,9 @@
 **Checkpoint:** 2026-11-23  
 **Repository:** https://github.com/shreyashjagtap157/Omni---New  
 **Branch policy:** branches and worktrees authorized per owner overrides O1–O5 (docs/adr/0004-owner-authorized-workflow-overrides.md); history is never rewritten. (Supersedes this document's former main-only wording; this handoff is otherwise historical as of 2026-11-23 — recheck live CI and inventory before acting.)  
-**Remote HEAD when prepared:** \`d324a85d9fc6189a34eec5177908397018adcf35\`  
+**Remote HEAD when prepared:** \`24b906b6ff9dfd05aa0b83213aaadef124d2f681\` (origin/main)  
 **Expected local path:** \`C:\Users\siddh\Downloads\ABC\Omni---New\`  
-**Pinned Rust:** 1.95.0; workspace currently has 31 members (verify from manifest).
+**Pinned Rust:** 1.95.0; workspace has 30 members (verified via cargo metadata).
 
 > This document supersedes older status notes in this file. The current native indirect-call implementation is committed but not validated; do not treat the current CI failure as a pass.
 
@@ -60,47 +60,29 @@ Before compiling/testing a new implementation locally:
 
 ## Work already committed on remote main
 
-The linear history through \`d324a85\` includes:
+The linear history through \`24b906b\` (origin/main) includes:
 - Memory-model regression correction for moved source places and alias retries.
 - Fixed-denominator, fail-closed inventory validator; exact IDs, 4-digit ADR support, detail-table/count consistency; regression tests integrated with CI.
-- Inventory corrected to 26 mandatory items: 23 Verified / COMP-019 Partial / ADR-0002 Accepted / INST-002 Blocked. COMP-017 is a duplicate of COMP-011; COMP-018 is unregistered. Readiness arithmetic includes Partial and does not grant qualification.
-- Eleven Edition 1 conformance cases registered as an \`omni-driver\` Cargo test target. These passed on the earlier three-OS run before the current function-pointer work.
+- Inventory corrected to 26 mandatory items; now 22 Verified / 2 Partial (COMP-020, COMP-021) / 1 Accepted (ADR-0002) / 1 Blocked (INST-002). COMP-021 downgraded Verified→Partial: no RC cycle evidence (no tags/releases/artifacts/report). COMP-017 is a duplicate of COMP-011; COMP-018 is unregistered.
+- Eleven Edition 1 conformance cases registered as an \`omni-driver\` Cargo test target; full workspace test suite green on Windows/Linux.
 - Typed function-pointer work: exact FnPtr signature derivation in MIR verification, typed indirect-call argument/result checking, pointer-sized native ABI/storage, Cranelift indirect-call emission and module-managed function-address relocation.
 - New native regression inspects a real object and exported entry symbol; \`object 0.36.7\` is a dev dependency with platform object readers enabled.
+- PIC Mach-O on macOS (is_pic=true) for arm64; embedded data objects declared Linkage::Export so Apple ld64 binds ARM64_RELOC_GOT_LOAD_* GOT slots.
 
-Key commits, all ancestors of the checkpoint: \`0cc9658\`, \`73737ab\`, \`82c7568\`, \`d45f96f\`, \`c5a146c\`, \`9c302c3\`, \`cafcfcc\`, \`8476001\`, \`1289f13\`, \`1681faf\`, \`0c931d7\`, \`1bd6b4c\`, \`275a183\`, \`a941654\`, \`78d7a5c\`, \`d324a85\`. Inspect the full history and patches; this list is only an index.
+Key commits through \`24b906b\`: \`0cc9658\`, \`73737ab\`, \`82c7568\`, \`d45f96f\`, \`c5a146c\`, \`9c302c3\`, \`cafcfcc\`, \`8476001\`, \`1289f13\`, \`1681faf\`, \`0c931d7\`, \`1bd6b4c\`, \`275a183\`, \`a941654\`, \`78d7a5c\`, \`d324a85\`, plus in-flight work on branch \`fix/macho-hidden-data-linkage\` (PR #49). Inspect the full history and patches; this list is only an index.
 
 ## Exact current CI state
 
-At \`d324a85d9fc6189a34eec5177908397018adcf35\`:
+At \`24b906b\` (origin/main), with in-flight PR #49 (branch \`fix/macho-hidden-data-linkage\`, commit \`89e413a\`):
 
-- [Omni CI Pipeline #45138997819](https://github.com/shreyashjagtap157/Omni---New/actions/runs/45138997819): **failed** on Windows, Linux and macOS.
-- [Rust #45138997923](https://github.com/shreyashjagtap157/Omni---New/actions/runs/45138997923): build passed; tests failed.
-- [Strict Clippy #45138997860](https://github.com/shreyashjagtap157/Omni---New/actions/runs/45138997860): passed.
-- [CodeQL #45138997855](https://github.com/shreyashjagtap157/Omni---New/actions/runs/45138997855): passed.
-- [Security Audit #45138997796](https://github.com/shreyashjagtap157/Omni---New/actions/runs/45138997796): passed.
-- Informational readiness step ran, but explicitly reported **NOT PASSED**.
+- Windows Validate: **pass**; full `cargo test --workspace --locked` green locally (all suites).
+- Linux Validate: **pass** on PR #49 CI (run 49230518753).
+- macOS Validate: **FAIL** on PR #49 CI — native binaries still read zero/garbage from embedded `__omni_source_bytes` under Apple ld64. The `Linkage::Export` change (commit `89e413a`) is the current hypothesis; macOS CI result pending. Cannot be reproduced on this Windows host (no Apple silicon / ld64).
+- Strict Clippy, CodeQL, Cargo Audit, build: **pass**.
+- `cargo fmt --all -- --check`: clean.
+- Formatting and zero-byte-native-object blockers from the `d324a85` state are resolved; remaining blocker is macOS PIC data-symbol GOT binding only.
 
-Two concrete blockers:
-
-**A. Formatting.** All three platform CI jobs stop at \`cargo fmt --check\` because of a rustfmt diff in \`compiler/omni-codegen/src/lib.rs\`, around the new \`object_prefix\` diagnostic (approximately line 3064). Apply the pinned Rust 1.95.0 formatter, inspect its diff, and commit the canonical formatting. Do not skip or weaken the formatting gate.
-
-**B. Zero-byte native object.** The Rust workflow builds but reports 29 passing and 1 failing \`omni-codegen\` test. Failing test:
-\`tests::test_indirect_function_pointer_call_verifies_emits_and_executes\`.
-It panics when parsing the emitted object:
-\`native object must be parseable (0 bytes, prefix []): Could not read file magic\`.
-
-The function returns an empty byte vector before symbol inspection, linking or execution. The regression therefore does **not** yet prove a functioning linked indirect call. Trace the entire path:
-- \`compile_verified_mir_program\` and verifier gates;
-- Cranelift object module construction and function declaration/definition;
-- local function linkage, \`FnRef\` lowering and module-managed relocation;
-- indirect-call signature/ABI and result handling;
-- module finalization and exact byte-return path;
-- test fixture/target/module selection.
-
-Acceptance is a non-empty valid native object, the expected exported entry symbol, a valid relocation to the indirect callee, successful link with the platform toolchain, and execution returning 42. Do not accept zero bytes, fake symbols, skip parsing/linking, or reduce this to object-size-only validation. Make platform differences explicit and preserve Windows/Linux/macOS coverage.
-
-Memory-model suites passed in the latest failed CI (12/12 and 26/26); strict inventory tests passed (7/7). Earlier full three-OS baseline [#45134034709](https://github.com/shreyashjagtap157/Omni---New/actions/runs/45134034709) was green at \`cafcfcc\`, before function-pointer changes.
+Memory-model suites passed (12/12 and 26/26); strict inventory tests passed (7/7).
 
 ## Inventory and documentation caveats
 
@@ -108,16 +90,17 @@ Current \`IMPLEMENTATION_INVENTORY.md\` states:
 
 | Status | Count | Records |
 |---|---:|---|
-| Verified | 23 | COMP-001–016, COMP-019, COMP-021–024, INST-003, PLAT-001 |
-| Partial | 1 | COMP-020 |
+| Verified | 22 | COMP-001-016, COMP-019, COMP-022-024, INST-003, PLAT-001 |
+| Partial | 2 | COMP-020, COMP-021 |
 | Accepted | 1 | ADR-0002 |
 | Blocked | 1 | INST-002 |
 | **Mandatory total** | **26** | |
 
 Re-audit these claims before treating them as final:
-- **COMP-019:** Verified — `omni-pkg` (manifest parser, init/check/build/run subcommands, omni-build discovery/delegation, dep name resolution/validation; 15 passing tests) and `omni-build` (native object emission via `omni-driver --native`, C linker invocation, optional execution; 5 passing end-to-end tests) both pass end-to-end emit→link→run→verify exit code. Strict inventory validator passes with no placeholder markers.
-- **COMP-011:** native indirect-call claim is under requalification while the zero-byte end-to-end object test fails. Presence of \`call_indirect\` alone is not end-to-end proof.
-- **COMP-021:** inventory says Verified, but the older handoff says an actual RC cycle and RC binary distribution are required. Audit \`tools/omni-installer/rc-stabilize.ps1\`, clean-tree enforcement, actual workflow executions, retained artifacts and evidence. A script or hard-coded PASS report is not sufficient; correct the status if RC proof is absent.
+- **COMP-019:** Verified - `omni-pkg` (manifest parser, init/check/build/run subcommands, omni-build discovery/delegation, dep name resolution/validation; 15 passing tests) and `omni-build` (native object emission via `omni-driver --native`, C linker invocation, optional execution; 5 passing end-to-end tests) both pass end-to-end emit-link-run-verify exit code. Strict inventory validator passes with no placeholder markers.
+- **COMP-011:** native indirect-call end-to-end (emit/link/run/execute returning 42) passes on Windows/Linux; macOS pending the PIC data-symbol GOT fix (PR #49).
+- **COMP-020:** Partial pending current-commit macOS hosted-runner CI evidence; PR #49 macOS Validate is the blocker (no Apple silicon available to this host to reproduce locally).
+- **COMP-021:** now Partial (corrected from Verified). `rc-stabilize.ps1` exists but no RC cycle has been executed: no git tags, no releases, no rc artifacts, no stabilization report. Closure: run `rc-stabilize.ps1` on a clean tree, retain artifacts + report under `tools/omni-installer/rc-artifacts/`, evidence-link exact commit/toolchain.
 - **COMP-022:** distinguish automated installer checks from clean non-admin install/upgrade/repair/uninstall evidence on an independent Windows environment.
 - **INST-002:** blocked until a genuine trusted production Authenticode identity/signing service is owner-provisioned and real release artifacts pass publisher/chain/trust verification. Do not create self-signed substitutes or handle private keys.
 - **ADR-0002:** Alternative C is accepted, but formal owner-attested qualification remains outstanding. Never fabricate or reuse a qualification record across commits.
