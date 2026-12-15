@@ -27,10 +27,8 @@ struct DriverOption {
 }
 
 fn driver_help() -> String {
-    let output = Command::new(DRIVER)
-        .arg("--help")
-        .output()
-        .expect("omni-driver --help must be launchable");
+    let output =
+        Command::new(DRIVER).arg("--help").output().expect("omni-driver --help must be launchable");
     assert!(
         output.status.success(),
         "omni-driver --help must exit 0: stderr={}",
@@ -71,24 +69,16 @@ fn parse_driver_options(help: &str) -> Vec<DriverOption> {
             // Skip a `<PLACEHOLDER>` argument so the description starts cleanly.
             index += 1;
         }
-        options.push(DriverOption {
-            flags,
-            description: tokens[index..].join(" "),
-        });
+        options.push(DriverOption { flags, description: tokens[index..].join(" ") });
     }
-    assert!(
-        !options.is_empty(),
-        "omni-driver --help must advertise at least one option"
-    );
+    assert!(!options.is_empty(), "omni-driver --help must advertise at least one option");
     options
 }
 
 /// Every option spelling the driver advertises, sorted.
 fn driver_option_set(help: &str) -> Vec<String> {
-    let mut flags: Vec<String> = parse_driver_options(help)
-        .iter()
-        .flat_map(|option| option.flags.clone())
-        .collect();
+    let mut flags: Vec<String> =
+        parse_driver_options(help).iter().flat_map(|option| option.flags.clone()).collect();
     flags.sort();
     flags
 }
@@ -112,34 +102,20 @@ fn read_completion(name: &str) -> String {
 fn cmd_option_list(script: &str) -> Vec<String> {
     let line = script
         .lines()
-        .find(|line| {
-            line.trim_start()
-                .to_ascii_lowercase()
-                .starts_with("set omni_commands=")
-        })
+        .find(|line| line.trim_start().to_ascii_lowercase().starts_with("set omni_commands="))
         .expect("completion.cmd must define OMNI_COMMANDS");
-    let value = line
-        .split_once('=')
-        .expect("OMNI_COMMANDS assignment must have a value")
-        .1;
+    let value = line.split_once('=').expect("OMNI_COMMANDS assignment must have a value").1;
     let options: Vec<String> = value.split_whitespace().map(|s| s.to_string()).collect();
-    assert!(
-        !options.is_empty(),
-        "completion.cmd must advertise a non-empty option list"
-    );
+    assert!(!options.is_empty(), "completion.cmd must advertise a non-empty option list");
     options
 }
 
 /// The option list the PowerShell script offers to the argument completer.
 fn ps1_option_list(script: &str) -> Vec<String> {
-    let start = script
-        .find("$mainOptions = @(")
-        .expect("completion.ps1 must define $mainOptions");
+    let start = script.find("$mainOptions = @(").expect("completion.ps1 must define $mainOptions");
     let body_start = start + "$mainOptions = @(".len();
     let remainder = &script[body_start..];
-    let end = remainder
-        .find(')')
-        .expect("the $mainOptions array must be closed");
+    let end = remainder.find(')').expect("the $mainOptions array must be closed");
     let body = &remainder[..end];
     let options: Vec<String> = body
         .split('"')
@@ -148,10 +124,7 @@ fn ps1_option_list(script: &str) -> Vec<String> {
         .filter(|token| token.starts_with('-'))
         .map(|token| token.to_string())
         .collect();
-    assert!(
-        !options.is_empty(),
-        "completion.ps1 must advertise a non-empty option list"
-    );
+    assert!(!options.is_empty(), "completion.ps1 must advertise a non-empty option list");
     options
 }
 
