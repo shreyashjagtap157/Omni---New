@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "../compiler/omni-driver/src/native_exec.rs"]
+mod native_exec;
+
 const DRIVER: &str = env!("CARGO_BIN_EXE_omni-driver");
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -125,13 +128,8 @@ fn run_native(source: &str) -> i64 {
         String::from_utf8_lossy(&emit.stderr)
     );
 
-    let link_status = Command::new("cc")
-        .arg(&object_path)
-        .arg("-o")
-        .arg(&executable_path)
-        .status()
-        .expect("system C linker is required for native conformance execution");
-    assert!(link_status.success(), "native conformance link failed");
+    native_exec::link_executable(&object_path, &executable_path)
+        .unwrap_or_else(|error| panic!("native conformance link failed: {error}"));
 
     let run = Command::new(&executable_path)
         .output()
