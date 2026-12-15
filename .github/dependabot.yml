@@ -5,11 +5,28 @@
 
 version: 2
 updates:
+  # The root workspace. Every workspace member's dependency set is covered here.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "cargo"
-    directory: "/tests/fuzz"
-    schedule:
-      interval: "weekly"
+
+# `tests/fuzz` is deliberately NOT listed as a second Cargo directory.
+#
+# It is a separate Cargo workspace (its own `[workspace]` table) whose path
+# dependencies point back into the root workspace's crates. Those crates
+# inherit `lints.workspace = true` from the root manifest, and Dependabot's
+# Cargo updater copies a directory's path dependencies into a temporary
+# directory without the root workspace manifest. Every run therefore failed
+# with `dependency_file_not_resolvable` / "error inheriting `lints` from
+# workspace root manifest's `workspace.lints` ... failed to find a workspace
+# root" (see run 49264489487 on commit 24b906b), which produced a permanently
+# red scheduled workflow that carried no signal.
+#
+# Listing it was never able to succeed, so it is removed rather than left to
+# fail. The residual gap is that `libfuzzer-sys`, the fuzz crate's only
+# external dependency, is not tracked by Dependabot. Closing that gap
+# requires either folding the fuzz crate into the root workspace (which would
+# pull `libfuzzer-sys` into the locked workspace build and the qualification
+# gates) or auditing that dependency in a dedicated job. Both are tracked as
+# an open item rather than being papered over here.
