@@ -138,7 +138,7 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 ---
 
-## Entry D-007: On Windows, a freshly linked native executable can be executed before its image is committed, producing wrong exit codes under parallel test execution
+## Entry D-007: A freshly linked native executable is unsafe to execute in place, producing wrong exit codes on Windows and `ETXTBSY` on Linux
 
 **Observation:** On Windows x86_64 with Rust 1.95.0, the native conformance programs for `read_file_len` / `read_file_byte` intermittently returned exit code `0` instead of their computed value (`110` for `"hello\n"` plus `'h'`, `66` for `"A"` plus `'A'`), and only when several native links ran concurrently. `cargo test -p omni-driver --locked --test edition1_basic` failed 1 of 4 full-parallel iterations; each of the three `read_file` tests passed when run alone, and `origin/main` passed the same tests. The CI workflow does not see it because it pins `--test-threads=1`.
 
@@ -147,7 +147,7 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 **Root cause:** The linker writes its output image directly to the output path, and the caller's next step is to execute that exact file. Two platform behaviours make that unsafe:
 
 - On Windows x86_64, the MSVC linker writes its output image directly to the output path, and a freshly written image can still be mapped from data that is not yet committed. Executing the linker's output immediately after the linker reports success can therefore run a stale image. This is a link and launch ordering effect in the local Windows toolchain (`cc` → `cl.exe` → `link.exe`), not an Omni codegen or driver defect.
-- On Linux, the linker can still hold the output file open for writing when the caller starts the image, and executing a file that is open for writing fails with `ETXTBSY` ("Text file busy", errno 26). This was observed in GitHub Actions run `49569961934`, where `test_read_file_len_native_agrees_with_interpreter` panicked with `Os { code: 26, kind: ExecutableFileBusy, message: "Text file busy" }` at `compiler/omni-driver/tests/cli_smoke.rs:287` after 1377.71 s. The failing run used an intermediate mitigation that copied the linked image and renamed it over the requested output; the rename left the caller's path pointing at the linker's still-open file, so the `ETXTBSY` survived.
+- On Linux, executing a file that any process still holds open for writing fails with `ETXTBSY` ("Text file busy", errno 26). This was observed in GitHub Actions run `49569961934`, where `test_read_file_len_native_agrees_with_interpreter` panicked with `Os { code: 26, kind: ExecutableFileBusy, message: "Text file busy" }` at `compiler/omni-driver/tests/cli_smoke.rs:287` after 1377.71 s. The failing run used an intermediate mitigation that copied the linked image and renamed it over the requested output path; that mitigation did not remove the failure, because the executed path was still derived from the linker's own output file.
 
 **Impact:** `cargo test --workspace --locked`, the qualification command documented in `AGENTS.md`, runs tests in parallel and can therefore fail intermittently on Windows for reasons unrelated to the code under test. The same applies on Linux to any runner that links and launches native images. The qualification evidence for such a run must not be read as a product defect without this check.
 
