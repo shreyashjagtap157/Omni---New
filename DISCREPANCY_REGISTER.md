@@ -2,7 +2,7 @@
 
 **Repository:** C:\Users\siddh\Downloads\ABC\Omni---New  
 **Branch:** h0/records-truth (integration: main @ 24b906b)
-**HEAD:** e18df27 (branch) / 24b906b (main)
+**Snapshot commits:** H0 baseline `e18df27` (branch base) / canonical `main` `24b906b`
 **Created:** 2026-11-19  
 **Status:** Active — open items require governed resolution, not unilateral edits
 

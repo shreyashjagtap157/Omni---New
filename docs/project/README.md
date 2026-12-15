@@ -28,7 +28,7 @@ Root master-goal and mandate files are retained at their existing paths for link
 
 ## Live repository evidence snapshot
 
-Observed public `main` HEAD: `24b906b6ff9dfd05aa0b83213aaadef124d2f681`. The H0 record-correction branch is based on PR head `e18df27822c4b1ccad403244ee6e382dfef1c118`.
+Observed public `main` HEAD: `24b906b6ff9dfd05aa0b83213aaadef124d2f681`. The H0 record-correction branch `h0/records-truth` is based on `e18df27822c4b1ccad403244ee6e382dfef1c118`.
 
 - Hosted Omni CI run `48831787329` at main commit `24b906b` failed overall because macOS failed; its Windows and Linux jobs passed. Do not describe the full pipeline as green.
 - Rust run `49494706383` at `b19cb5d` passed its build and test job. PR run `49494706378` passed Linux and macOS validation at `b19cb5d` but was later cancelled after the newer `e18df27` push superseded it. A newer PR run was in progress at the snapshot and is not completed evidence.
