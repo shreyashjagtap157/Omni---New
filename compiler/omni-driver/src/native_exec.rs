@@ -34,10 +34,32 @@ pub fn link_executable(object: &Path, output: &Path) -> io::Result<()> {
         return Err(io::Error::other(format!("C linker failed with status {status}")));
     }
 
-    let staging = staging_path(output);
-    fs::copy(output, &staging)?;
-    fs::rename(&staging, output)?;
+    let produced = produced_file(output);
+    let staging = staging_path(&produced);
+    fs::copy(&produced, &staging)?;
+    fs::rename(&staging, &produced)?;
     Ok(())
+}
+
+/// Returns the file the linker actually produced for `output`.
+///
+/// The Windows C toolchain appends an executable extension when the output
+/// path has none, so the requested path may not exist while `<output>.exe`
+/// does. Callers launch the requested path, which the Windows loader
+/// resolves to that same `<output>.exe` file, so the committed copy has to
+/// replace the file that was really produced.
+fn produced_file(output: &Path) -> PathBuf {
+    if output.is_file() {
+        return output.to_path_buf();
+    }
+    let mut candidate = output.as_os_str().to_os_string();
+    candidate.push(".exe");
+    let candidate = PathBuf::from(candidate);
+    if candidate.is_file() {
+        candidate
+    } else {
+        output.to_path_buf()
+    }
 }
 
 /// Returns the staging path used to materialise a committed copy of
@@ -52,4 +74,38 @@ fn staging_path(output: &Path) -> PathBuf {
         None => format!("{stem}.committed"),
     };
     output.with_file_name(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn produced_file_prefers_the_requested_path_when_it_exists() {
+        let dir = std::env::temp_dir().join(format!("omni-native-exec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let output = dir.join("case.exe");
+        std::fs::write(&output, b"image").expect("write image");
+        assert_eq!(produced_file(&output), output);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn produced_file_falls_back_to_the_appended_executable_extension() {
+        let dir = std::env::temp_dir().join(format!("omni-native-exec-ext-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let output = dir.join("case");
+        let produced = dir.join("case.exe");
+        std::fs::write(&produced, b"image").expect("write image");
+        assert_eq!(produced_file(&output), produced);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staging_path_keeps_the_executable_extension() {
+        let staging = staging_path(Path::new("dir/case.exe"));
+        assert_eq!(staging, PathBuf::from("dir/case.committed.exe"));
+        let staging = staging_path(Path::new("dir/case"));
+        assert_eq!(staging, PathBuf::from("dir/case.committed"));
+    }
 }
