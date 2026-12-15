@@ -1,8 +1,8 @@
 # Omni Discrepancy Register
 
 **Repository:** C:\Users\siddh\Downloads\ABC\Omni---New  
-**Branch:** fix/macho-hidden-data-linkage (integration: main @ 24b906b)  
-**HEAD:** fee2a4a (branch) / 24b906b (main)  
+**Branch:** h0/records-truth (integration: main @ 24b906b)
+**HEAD:** e18df27 (branch) / 24b906b (main)
 **Created:** 2026-11-19  
 **Status:** Active — open items require governed resolution, not unilateral edits
 
@@ -57,25 +57,25 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 ---
 
-## Entry D-002: Foundation gate status field vs. ADR-0002 (proposed, not accepted)
+## Entry D-002: Foundation gate technical status versus formal qualification (ADR-0002 Accepted)
 
-**Contradiction:** `spec/release/foundation-gate.json` declares `OMNI-IMP-0.0.0.13` as `"status": "qualified"` with empty `blocked_reasons`. However, `docs/adr/0002-foundation-gate-qualification-evidence.md` is `Status: proposed (not accepted)` and explicitly states formal qualification remains unresolved, and `docs/foundation-gates.md` states "formal sign-off unresolved" and that the `qualified` field must not be treated as independent sign-off.
+**Contradiction:** `spec/release/foundation-gate.json` declares `OMNI-IMP-0.0.0.13` as `"status": "qualified"` with empty `blocked_reasons`. ADR-0002 is now `Status: Accepted` and explicitly separates the technical gate outcome from formal qualification, while `docs/foundation-gates.md` states that formal sign-off remains unresolved and that the `qualified` field must not be treated as independent sign-off.
 
 **Provenance:**
 
 | Artifact | Location | Statement | Status |
 |---|---|---|---|
-| spec/release/foundation-gate.json | `"gate": "OMNI-IMP-0.0.0.13", "status": "qualified"` | Qualified | Declared in JSON |
-| docs/adr/0002 | Status: proposed (not accepted); "Define what OMNI-IMP-0.0.0.13 means and what evidence is required before it can be called formally qualified." | Proposed | Not accepted |
-| docs/foundation-gates.md | "0.0.0.13 gate closure (technical checks passed; formal sign-off unresolved)"; "master mandate §68 explicitly says not to infer qualification from that field alone" | Pre-sign-off | Documented |
+| spec/release/foundation-gate.json | `"gate": "OMNI-IMP-0.0.0.13", "status": "qualified"` | Technical gate declaration | Declared in JSON |
+| docs/adr/0002 | Status: Accepted; Alternative C separates technical CI outcome from formal qualification | Accepted decision | Accepted |
+| docs/foundation-gates.md | "0.0.0.13 gate closure (technical checks passed; formal sign-off unresolved)"; "master mandate §68 explicitly says not to infer qualification from that field alone" | Formal sign-off pending | Documented |
 
 **Risk:** Calling the foundation gate "formally qualified" based solely on the JSON status field overstates the evidence. Technical CI checks passed on specific commits, but formal sign-off is unresolved.
 
 **Classification:** Clarificatory / documentation alignment issue. The JSON status field is a consistency declaration, not independent formal qualification.
 
-**Required authority:** ADR-0002 must be accepted (or an alternative chosen) by the project owner/maintainer to define formal qualification scope, evidence threshold, and sign-off authority.
+**Required authority:** The project owner must attest an exact corrected candidate, scope, technical evidence, and gaps after the qualification record and schema are corrected.
 
-**Decision (this session):** Recorded only. No bytes changed.
+**Decision (2026-12-15):** ADR-0002 is Accepted. Formal qualification remains pending. No normative or release artifact was changed by this status-record correction.
 
 ---
 
@@ -93,22 +93,17 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 ---
 
-## Entry D-004: IMPLEMENTATION_INVENTORY.md contains known overclaims (from prior session)
+## Entry D-004: IMPLEMENTATION_INVENTORY.md lacked mandatory evidence bindings
 
-**Overclaims identified and to be corrected:**
+**Overclaims corrected (2026-12-15):** COMP-001, COMP-002, COMP-003, COMP-004, COMP-012, COMP-013, COMP-015, and COMP-016 were marked Verified without the required source, named test, exact command, observed result, commit, and run binding. COMP-015 additionally claimed that `--run` "links and runs"; the driver defines `--run` as reference-machine execution and `--native` as object emission, with mutually exclusive modes.
 
-| # | Overclaim in inventory | Corrected finding |
-|---|---|---|
-| 1 | "20 crates" test count (TST-001) | Workspace had 25 members (18 compiler + 7 tooling) at the time of the finding; live count is 30 members as of 2026-12-14 |
-| 2 | Single `Verified` source-to-executable based on "interpreter exit code 30 and native object emission only" | Tests DO link and run native executables via `cc`/`cl.exe` and verify exit codes (driver main.rs lines 2340-2358, 2526-2540, 2558-2572, etc.), but the public `--native` CLI flag emits an object file without linking. Link/run verified at test level, not through a user-facing CLI command. |
-| 3 | Normative EBNF (GOV-001) marked `Verified` | EBNF contains the unresolved VIBE-GRAM contradiction (D-001). Not cleanly Verified until governed resolution. |
-| 4 | Foundation gate marked "qualified" (GOV-003) | ADR-0002 is proposed, not accepted; formal sign-off unresolved (D-002). |
+**Corrected counts:** The mandatory inventory is **14 Verified / 10 Partial / 1 Accepted / 1 Blocked / 26 Total**. COMP-017 remains excluded as a duplicate of COMP-011; COMP-018 remains excluded because no such requirement is registered.
 
-**Classification:** Inventory correction. No product bytes changed.
+**Resolution:** `ci/inventory.json` is the machine-readable authority. `ci/generate-inventory.py` renders totals and details deterministically into `IMPLEMENTATION_INVENTORY.md`. `ci/validate-inventory-strict.py` validates IDs, statuses, totals, exclusions, source paths, named tests, exact commands, observed results, real commits, hosted run IDs, and generated-file drift. Eleven broken-inventory regression fixtures cover the required negative cases.
 
-**Decision (this session):** Correct IMPLEMENTATION_INVENTORY.md entries to reflect these findings.
+**Source-count correction:** `compiler/omni-verify/src/ownership.rs` has 47 `#[test]` functions, while the complete `omni-verify` package has 77 tests across `ownership.rs`, `lib.rs`, `mir_verifier.rs`, and `llvm_val.rs`. The earlier "75 package tests" statement was stale.
 
-**Resolution (2026-12-14, verified):** Items 1 and 2 addressed. Inventory corrected and reconciled: COMP-021 downgraded Verified→Partial (no RC-cycle evidence exists); totals now 22 Verified / 2 Partial (COMP-020, COMP-021) / 1 Accepted / 1 Blocked. Strict inventory validator (`ci/tests/test_validate_inventory_strict.py`) updated to the corrected counts; 7/7 tests pass locally. COMP-020 remains Partial pending green macOS CI at a current commit. Items 3 and 4 remain OPEN, tracked as D-001 (EBNF comment rebind — requires explicit approval; would rebind `spec_tree_sha256`) and D-002 (ADR-0002 acceptance — owner decision). No normative bytes were changed.
+**Classification:** Inventory and validation correction. No product or normative bytes changed.
 
 ---
 
