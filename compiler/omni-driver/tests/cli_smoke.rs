@@ -1950,8 +1950,8 @@ fn test_print_int_exact_output_i64_min() {
 
 /// Shared helper: print a single `i64` under both backends and assert exact
 /// printed output. `label` names the case for diagnostics; `value` is the
-/// Omni literal; `expected` is the exact stdout the native binary must emit
-/// (without trailing newline, which `print_int` appends).
+/// Omni literal; `expected` is the exact decimal text `print_int` must emit
+/// (without the trailing newline, which `print_int` appends).
 fn test_print_int_exact(label: &str, value: i64, expected: &str) {
     let temp = TempTestDir::new(format!("print_int_{label}").as_str());
     let source = temp.source(
@@ -1959,7 +1959,10 @@ fn test_print_int_exact(label: &str, value: i64, expected: &str) {
         &format!("fn main() -> i64 {{\n    print_int({value});\n    return 0;\n}}\n"),
     );
 
-    // Interpreter prints "Exit code: 0" to stdout and exits 0.
+    // Interpreter prints the value followed by a newline, then the driver
+    // reports the program result. Assert the exact stdout bytes: a substring
+    // check is vacuous for 0 (the driver's "Exit code: 0" line alone contains
+    // "0") and would accept extra, missing, or mis-ordered output.
     let interp_output = Command::new(DRIVER)
         .arg(&source)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -1972,9 +1975,11 @@ fn test_print_int_exact(label: &str, value: i64, expected: &str) {
         String::from_utf8_lossy(&interp_output.stderr)
     );
     let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
-    assert!(
-        interp_stdout.contains(expected),
-        "interpreter print_int({label}) must print {expected:?}, got stdout: {interp_stdout}"
+    assert_eq!(
+        interp_stdout,
+        format!("{expected}\nExit code: 0\n"),
+        "interpreter print_int({label}) must print exactly {expected:?} and a newline, \
+         followed by the driver result line"
     );
 
     // Native: compile, link, run, capture stdout.
@@ -2003,10 +2008,23 @@ fn test_print_int_exact(label: &str, value: i64, expected: &str) {
     assert!(link_status.success(), "native print_int({label}) link failed");
     let native_run =
         Command::new(&executable).output().expect("linked native print_int({label}) must run");
-    let native_stdout = String::from_utf8_lossy(&native_run.stdout);
-    assert!(
-        native_stdout.contains(expected),
-        "native print_int({label}) must print {expected:?}, got stdout: {native_stdout}"
+    assert_eq!(
+        native_run.status.code(),
+        Some(0),
+        "native print_int({label}) must exit with code 0"
+    );
+    // The native binary is a C program linked against the host CRT. On Windows
+    // the CRT's stdout is a text-mode stream, so the '\n' written by
+    // `print_int` is translated to "\r\n"; on Unix-like hosts it stays "\n".
+    // The interpreter runs in-process and always writes "\n". Normalize the
+    // host newline convention before comparing, so this assertion checks
+    // Omni's output (the exact digits, exactly one trailing newline, and
+    // nothing else) rather than the platform's line-ending policy.
+    let native_stdout = String::from_utf8_lossy(&native_run.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        native_stdout,
+        format!("{expected}\n"),
+        "native print_int({label}) must print exactly {expected:?} and a newline"
     );
 }
 
@@ -2033,9 +2051,11 @@ fn test_print_int_expr(label: &str, expr: &str, expected: &str) {
         String::from_utf8_lossy(&interp_output.stderr)
     );
     let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
-    assert!(
-        interp_stdout.contains(expected),
-        "interpreter print_int({label}) must print {expected:?}, got stdout: {interp_stdout}"
+    assert_eq!(
+        interp_stdout,
+        format!("{expected}\nExit code: 0\n"),
+        "interpreter print_int({label}) must print exactly {expected:?} and a newline, \
+         followed by the driver result line"
     );
 
     // Native: compile, link, run, capture stdout.
@@ -2064,10 +2084,18 @@ fn test_print_int_expr(label: &str, expr: &str, expected: &str) {
     assert!(link_status.success(), "native print_int({label}) link failed");
     let native_run =
         Command::new(&executable).output().expect("linked native print_int({label}) must run");
-    let native_stdout = String::from_utf8_lossy(&native_run.stdout);
-    assert!(
-        native_stdout.contains(expected),
-        "native print_int({label}) must print {expected:?}, got stdout: {native_stdout}"
+    assert_eq!(
+        native_run.status.code(),
+        Some(0),
+        "native print_int({label}) must exit with code 0"
+    );
+    // See `test_print_int_exact` for why the host newline convention is
+    // normalized before the exact-output comparison.
+    let native_stdout = String::from_utf8_lossy(&native_run.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        native_stdout,
+        format!("{expected}\n"),
+        "native print_int({label}) must print exactly {expected:?} and a newline"
     );
 }
 

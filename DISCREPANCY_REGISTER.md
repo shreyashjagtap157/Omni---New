@@ -124,6 +124,20 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 ---
 
+## Entry D-006: Native `print_int` stdout uses the host C runtime's newline convention, diverging from the reference machine on Windows
+
+**Observation:** `print_int` is specified as writing the decimal value followed by a newline. The reference machine (`compiler/omni-machine/src/interpreter.rs`, `print_int`) writes `"{value}\n"` through Rust's stdout, which does not translate line endings, so the byte sequence always ends in a single `0x0A`. The native backend (`compiler/omni-codegen/src/lib.rs`, `emit_builtin_call` for `print_int`) writes the same characters through the host C runtime's `putchar`. On Windows the MSVC CRT's stdout is a text-mode stream, so the `0x0A` is translated to `0x0D 0x0A` before it reaches the pipe; on Unix-like hosts the byte sequence is unchanged.
+
+**Evidence:** Strengthened the `print_int` exact-output assertions in `compiler/omni-driver/tests/cli_smoke.rs` from substring matching to exact byte comparison. The exact comparison fails on Windows with `left: "42\r\n"`, `right: "42\n"`, while the interpreter-side exact comparison passes. This was previously masked because the assertions used `stdout.contains(expected)`, which is also vacuous for the value `0` because the driver's own `Exit code: 0` line contains `0`.
+
+**Impact:** Native and reference-machine stdout differ by the host newline convention on Windows. The decimal digits and the count of line terminators agree, and exit codes agree, so the current conformance corpus (which compares exit codes) is unaffected. Any future check that compares native stdout byte-for-byte against reference-machine stdout will disagree on Windows.
+
+**Classification:** Platform-convention divergence between two implementations of the same observable effect. Not a defect in the decimal conversion itself, which is exact for `0`, positive, negative, `i64::MAX`, and `i64::MIN`.
+
+**Decision (this session):** Recorded. The tests now assert the exact output after normalizing the host newline convention (`"\r\n"` to `"\n"`), so the assertion continues to reject missing, extra, or mis-ordered output while not conflating platform line-ending policy with Omni's semantics. No normative artifact was changed. Whether Edition 1 must specify a single newline convention, and whether the native runtime should switch stdout to binary mode on Windows, is an open normative decision that this entry records rather than resolves.
+
+---
+
 ## Resolution Policy
 
 - No entry in this register may be "resolved" by editing spec bytes, manifest digests, registry lifecycle states, parser profiles, or production parser behavior without explicit approval through the governed process.

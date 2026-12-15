@@ -21,7 +21,10 @@ static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 impl TempFile {
     fn new(contents: &str) -> Self {
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("omni-ls-test-{id}"));
+        // Include the process id so concurrent test binaries (or concurrent
+        // runs of the same binary) never share a temp directory: a colliding
+        // `Drop` would otherwise delete another run's source file mid-test.
+        let dir = env::temp_dir().join(format!("omni-ls-test-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).expect("create temp dir");
         let path = dir.join("sample.omni");
         fs::write(&path, contents).expect("write temp omni source");
