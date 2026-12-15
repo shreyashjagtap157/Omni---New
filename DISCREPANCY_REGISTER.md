@@ -138,6 +138,20 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 ---
 
+## Entry D-007: On Windows, a freshly linked native executable can be executed before its image is committed, producing wrong exit codes under parallel test execution
+
+**Observation:** On Windows x86_64 with Rust 1.95.0, the native conformance programs for `read_file_len` / `read_file_byte` intermittently returned exit code `0` instead of their computed value (`110` for `"hello\n"` plus `'h'`, `66` for `"A"` plus `'A'`), and only when several native links ran concurrently. `cargo test -p omni-driver --locked --test edition1_basic` failed 1 of 4 full-parallel iterations; each of the three `read_file` tests passed when run alone, and `origin/main` passed the same tests. The CI workflow does not see it because it pins `--test-threads=1`.
+
+**Isolation of the cause:** The emitted object files were correct in every failing case: each object carried the expected `__omni_path_*` symbol and the expected fixture path, and the driver reported success. The linked executable was byte-identical before and after the failure (same size, same SHA-256), yet returned `0` when executed immediately after the link and the correct value when executed later. Copying the linked file to a new path and executing that copy always produced the correct value. A trivial `fn main() -> i64 { return 7; }` program did not reproduce it across 96 concurrent links.
+
+**Root cause:** The MSVC linker writes its output image directly to the output path, and a freshly written image can still be mapped from data that is not yet committed. Executing the linker's output immediately after the linker reports success can therefore run a stale image. This is a link and launch ordering effect in the local Windows toolchain (`cc` → `cl.exe` → `link.exe`), not an Omni codegen or driver defect.
+
+**Impact:** `cargo test --workspace --locked`, the qualification command documented in `AGENTS.md`, runs tests in parallel and can therefore fail intermittently on Windows for reasons unrelated to the code under test. The qualification evidence for a Windows run must not be read as a product defect without this check.
+
+**Resolution (2026-12-15):** Every native link site now goes through `compiler/omni-driver/src/native_exec.rs::link_executable`, which links the object and then materializes the linked image through the filesystem's normal read/write path (copy to a staging name, rename over the requested output) so that the executable being run is the committed one. Assertion strength is unchanged: a failed link is still a hard error, and the same executable is still the one that is executed. No normative artifact was changed, and no compiler output was altered.
+
+---
+
 ## Resolution Policy
 
 - No entry in this register may be "resolved" by editing spec bytes, manifest digests, registry lifecycle states, parser profiles, or production parser behavior without explicit approval through the governed process.

@@ -2277,6 +2277,9 @@ fn bin_op_from_text(text: &str) -> Result<BinOp, String> {
 
 mod provenance;
 
+#[cfg(test)]
+mod native_exec;
+
 use provenance::EmissionContext;
 
 /// Assemble provenance context from actual inputs and emit the sidecar.
@@ -2463,13 +2466,8 @@ mod tests {
             let executable_path = dir.join(&stem);
             fs::write(&object_path, object).expect("write differential object");
 
-            let status = std::process::Command::new("cc")
-                .arg(&object_path)
-                .arg("-o")
-                .arg(&executable_path)
-                .status()
-                .expect("system C linker is required for native differential execution");
-            assert!(status.success(), "differential link failed with status {status}");
+            crate::native_exec::link_executable(&object_path, &executable_path)
+                .unwrap_or_else(|error| panic!("differential link failed: {error}"));
 
             let native = std::process::Command::new(&executable_path)
                 .status()
@@ -2672,13 +2670,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for generic E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()
@@ -2705,13 +2698,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for native E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()
@@ -2770,13 +2758,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for float E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()
@@ -2803,13 +2786,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for native E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()
@@ -2853,13 +2831,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for integer-range E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()
@@ -2982,13 +2955,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for inclusive range E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()
@@ -3026,13 +2994,8 @@ mod tests {
         let executable_path = dir.join(&stem);
         fs::write(&object_path, object).expect("write object");
 
-        let status = std::process::Command::new("cc")
-            .arg(&object_path)
-            .arg("-o")
-            .arg(&executable_path)
-            .status()
-            .expect("system C linker is required for native E2E");
-        assert!(status.success(), "link failed with status {status}");
+        crate::native_exec::link_executable(&object_path, &executable_path)
+            .unwrap_or_else(|error| panic!("link failed: {error}"));
 
         let run_status = std::process::Command::new(&executable_path)
             .status()

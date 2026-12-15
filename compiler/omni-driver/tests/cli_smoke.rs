@@ -4,6 +4,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "../src/native_exec.rs"]
+mod native_exec;
+
 const DRIVER: &str = env!("CARGO_BIN_EXE_omni-driver");
 
 struct TempTestDir {
@@ -278,13 +281,8 @@ fn test_read_file_len_native_agrees_with_interpreter() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native read_file_len link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native read_file_len link failed: {error}"));
     let native_run =
         Command::new(&executable).output().expect("linked native read_file_len must run");
     let native_code =
@@ -345,13 +343,8 @@ fn test_read_file_len_single_byte_native_agrees_with_interpreter() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native read_file_len single byte link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native read_file_len single byte link failed: {error}"));
     let native_run = Command::new(&executable)
         .output()
         .expect("linked native read_file_len single byte must run");
@@ -415,13 +408,8 @@ fn test_read_file_len_empty_file_native_agrees_with_interpreter() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native read_file_len empty file link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native read_file_len empty file link failed: {error}"));
     let native_run = Command::new(&executable)
         .output()
         .expect("linked native read_file_len empty file must run");
@@ -623,13 +611,8 @@ fn assert_self_host_component_agrees(component: &str, expected_interpreter_value
         String::from_utf8_lossy(&native_output.stderr)
     );
 
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native {component} link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native {component} link failed: {error}"));
 
     let native_run =
         Command::new(&executable).output().expect("linked native {component} must run");
@@ -718,13 +701,8 @@ fn assert_self_host_lexer_streams_agree() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native lexer link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
     let native_run = Command::new(&executable).output().expect("linked native lexer must run");
     let native_ints = extract_all_ints(&String::from_utf8_lossy(&native_run.stdout));
 
@@ -794,13 +772,8 @@ fn test_self_host_lexer_skips_block_comments() {
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native lexer link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
         let run = Command::new(&executable).output().expect("native lexer must run");
         assert!(
             run.status.success(),
@@ -900,13 +873,8 @@ fn test_self_host_lexer_scans_string_literals() {
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native lexer link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
         let run = Command::new(&executable).output().expect("native lexer must run");
         assert!(
             run.status.success(),
@@ -1003,13 +971,8 @@ fn test_self_host_lexer_scans_char_literals() {
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native lexer link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
         let run = Command::new(&executable).output().expect("native lexer must run");
         assert!(
             run.status.success(),
@@ -1106,13 +1069,8 @@ fn test_self_host_lexer_scans_float_literals() {
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native lexer link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
         let run = Command::new(&executable).output().expect("native lexer must run");
         assert!(
             run.status.success(),
@@ -1322,13 +1280,8 @@ fn test_self_host_lexer_classifies_all_keywords() {
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native lexer link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
         let run = Command::new(&executable).output().expect("linked native lexer must run");
         assert!(
             run.status.success(),
@@ -1476,13 +1429,8 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native parser link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native parser link failed: {error}"));
 
     // Native lexer stream (used as sanity that stream is deterministic).
     let native_lexer = temp.path().join("lexer");
@@ -1501,13 +1449,8 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
         String::from_utf8_lossy(&native_lexer_out.stdout),
         String::from_utf8_lossy(&native_lexer_out.stderr)
     );
-    let native_lexer_link = Command::new("cc")
-        .arg(&native_lexer_obj)
-        .arg("-o")
-        .arg(&native_lexer)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(native_lexer_link.success(), "native lexer link failed");
+    native_exec::link_executable(&native_lexer_obj, &native_lexer)
+        .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
     let native_lexer_run =
         Command::new(&native_lexer).output().expect("linked native lexer must run");
     let native_ints = extract_all_ints(&String::from_utf8_lossy(&native_lexer_run.stdout));
@@ -1585,13 +1528,8 @@ fn test_self_host_lexer_to_parser_chain_with_string_char_and_float_literals_agre
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native lexer link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
         let run = Command::new(&executable).output().expect("native lexer must run");
         assert!(
             run.status.success(),
@@ -1684,13 +1622,8 @@ fn test_self_host_lexer_to_parser_chain_with_string_char_and_float_literals_agre
                 String::from_utf8_lossy(&native_output.stdout),
                 String::from_utf8_lossy(&native_output.stderr)
             );
-            let link_status = Command::new("cc")
-                .arg(&object)
-                .arg("-o")
-                .arg(&executable)
-                .status()
-                .expect("system C linker is required for native differential execution");
-            assert!(link_status.success(), "native parser link failed");
+            native_exec::link_executable(&object, &executable)
+                .unwrap_or_else(|error| panic!("native parser link failed: {error}"));
             let run = Command::new(&executable).output().expect("linked native parser must run");
             extract_printed_int(&String::from_utf8_lossy(&run.stdout))
         }
@@ -1806,13 +1739,8 @@ fn test_input_i64_reads_little_endian_word_from_source_bytes() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native input_i64 link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native input_i64 link failed: {error}"));
     let native_run = Command::new(&executable).output().expect("linked native input_i64 must run");
     let native_ints: Vec<i64> = extract_all_ints(&String::from_utf8_lossy(&native_run.stdout));
     assert_eq!(
@@ -1897,13 +1825,8 @@ fn test_input_i64_source_bytes_exit_code() {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native input_i64_exit link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native input_i64_exit link failed: {error}"));
     let native_run =
         Command::new(&executable).output().expect("linked native input_i64_exit must run");
     let native_exit = native_run.status.code().expect("native exit code");
@@ -1999,13 +1922,8 @@ fn test_print_int_exact(label: &str, value: i64, expected: &str) {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native print_int({label}) link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native print_int({label}) link failed: {error}"));
     let native_run =
         Command::new(&executable).output().expect("linked native print_int({label}) must run");
     assert_eq!(
@@ -2075,13 +1993,8 @@ fn test_print_int_expr(label: &str, expr: &str, expected: &str) {
         String::from_utf8_lossy(&native_output.stdout),
         String::from_utf8_lossy(&native_output.stderr)
     );
-    let link_status = Command::new("cc")
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("system C linker is required for native differential execution");
-    assert!(link_status.success(), "native print_int({label}) link failed");
+    native_exec::link_executable(&object, &executable)
+        .unwrap_or_else(|error| panic!("native print_int({label}) link failed: {error}"));
     let native_run =
         Command::new(&executable).output().expect("linked native print_int({label}) must run");
     assert_eq!(
@@ -2182,13 +2095,8 @@ fn test_self_host_names_to_chain_seed_chain_agrees() {
             String::from_utf8_lossy(&native_output.stdout),
             String::from_utf8_lossy(&native_output.stderr)
         );
-        let link_status = Command::new("cc")
-            .arg(&object)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .expect("system C linker is required for native differential execution");
-        assert!(link_status.success(), "native chain_seed link failed");
+        native_exec::link_executable(&object, &executable)
+            .unwrap_or_else(|error| panic!("native chain_seed link failed: {error}"));
         let run = Command::new(&executable).output().expect("linked native chain_seed must run");
         assert!(
             run.status.success(),
