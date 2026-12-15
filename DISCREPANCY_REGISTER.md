@@ -99,7 +99,7 @@ bound by `spec/manifest/omni-edition1.manifest.json` and `spec/release/foundatio
 
 **Corrected counts:** The mandatory inventory is **14 Verified / 10 Partial / 1 Accepted / 1 Blocked / 26 Total**. COMP-017 remains excluded as a duplicate of COMP-011; COMP-018 remains excluded because no such requirement is registered.
 
-**Resolution:** `ci/inventory.json` is the machine-readable authority. `ci/generate-inventory.py` renders totals and details deterministically into `IMPLEMENTATION_INVENTORY.md`. `ci/validate-inventory-strict.py` validates IDs, statuses, totals, exclusions, source paths, named tests, exact commands, observed results, real commits, hosted run IDs, and generated-file drift. Eleven broken-inventory regression fixtures cover the required negative cases.
+**Resolution:** `ci/inventory.json` is the machine-readable authority. `ci/generate-inventory.py` renders totals and details deterministically into `IMPLEMENTATION_INVENTORY.md`. `ci/validate-inventory-strict.py` validates IDs, statuses, totals, exclusions, source paths, named tests, exact commands, observed results, real commits, hosted run IDs, and generated-file drift. Regression fixtures cover the required negative cases for machine and Markdown inventories, including three-state commit and hosted-run identity resolution (present, absent, unverifiable), mismatched run-head rejection, and API-confirmed acceptance.
 
 **Source-count correction:** `compiler/omni-verify/src/ownership.rs` has 47 `#[test]` functions, while the complete `omni-verify` package has 77 tests across `ownership.rs`, `lib.rs`, `mir_verifier.rs`, and `llvm_val.rs`. The earlier "75 package tests" statement was stale.
 
