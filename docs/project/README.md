@@ -28,11 +28,11 @@ Root master-goal and mandate files are retained at their existing paths for link
 
 ## Live repository evidence snapshot
 
-Observed public `main` HEAD: `badf9c2` (current).
+Observed public `main` HEAD: `24b906b6ff9dfd05aa0b83213aaadef124d2f681` (current).
 
-- All local qualification checks pass: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked -- --test-threads=1` (all suites green).
+- All local qualification checks pass on this Windows host: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (all suites green).
 - `cargo run -p omni-conform`, `cargo run -p omni-audit`, `cargo run -p omni-topology` all pass.
-- The 26-item mandatory inventory is **24 Verified / 0 Partial / 1 Accepted / 1 Blocked**. COMP-019 (package/build tools) is Verified with substantive omni-pkg/omni-build entry points. COMP-020 (Linux/macOS compatibility) requires current-commit hosted-runner CI evidence; historical run `44746310922` on an older commit is not sufficient. macOS `test_indirect_function_pointer_call_verifies_emits_and_executes` regression must be re-executed on current main via hosted runners.
+- The 26-item mandatory inventory is **22 Verified / 2 Partial / 1 Accepted / 1 Blocked**. COMP-019 (package/build tools) is Verified. COMP-020 (Linux/macOS compatibility) is Partial pending current-commit macOS hosted-runner CI evidence — PR #49 (branch `fix/macho-hidden-data-linkage`) addresses the macOS PIC data-symbol GOT binding but macOS Validate is still failing; no Apple silicon is available to this host to reproduce locally. COMP-021 (release-candidate stabilization) is Partial: `rc-stabilize.ps1` exists but no RC cycle has been executed (no tags/releases/artifacts/report).
 - Separate strict Clippy, security audit and CodeQL checks pass locally.
 - First-stage readiness is informational and does not grant qualification.
 - ADR-0002 Alternative C accepted; formal owner-attested qualification record pending. INST-002 Blocked pending production-trusted Authenticode identity.

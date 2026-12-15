@@ -12,7 +12,7 @@ The requirements and preferences documents express project intent and operating 
 
 ## Owner working preferences — mandatory execution guidance
 
-- Inspect and synchronize canonical remote `main` first; inspect complete relevant source, history, workspace metadata, existing local changes and live CI before acting. Omni work is `main`-only; do not create feature branches.
+- Inspect and synchronize canonical remote `main` first; inspect complete relevant source, history, workspace metadata, existing local changes and live CI before acting. Branches and worktrees are authorized for work units per owner override O1/O5 (see [ADR-0004](docs/adr/0004-owner-authorized-workflow-overrides.md)); the primary checkout stays clean and history is never rewritten.
 - Preserve every existing local/remote change and all history. Never force-push, rewrite history, hard-reset, clean, overwrite or silently stash.
 - When authorized, implement the actual work end to end: research, architecture, code, integration, tests, debugging, documentation and evidence. Do not stop at a plan or audit.
 - Continue through dependency-ready tasks without repeatedly asking the owner to say “continue”; escalate only genuine owner decisions, normative ambiguity, production credentials, external cost, destructive operations or authorization blockers.
@@ -108,7 +108,7 @@ The Omni compiler is engineered under strict Rust safety standards:
   [workspace.lints.clippy]
   all = "deny"
   ```
-  All 25 workspace packages inherit these lints via `[lints] workspace = true` in their respective manifests. No `unsafe` code is permitted.
+  All workspace packages (30 members as of 2026-12-14) inherit these lints via `[lints] workspace = true` in their respective manifests. No `unsafe` code is permitted.
 - **Zero-Warning Policy**: Code must pass `cargo clippy --workspace --all-targets --locked -- -D warnings` with zero warnings.
 - **Pinned Toolchain**: Adhere strictly to Rust 1.95.0 in [`rust-toolchain.toml`](rust-toolchain.toml). Stable compiler gates must remain decoupled from nightly-only fuzzers/sanitizers.
 - **Formatting**: Strict enforcement of [`..rustfmt.toml`](.rustfmt.toml) via `cargo fmt --all -- --check`.
@@ -132,13 +132,13 @@ Assertions and progress reports must use explicit evidence classifications:
 2. Format: `cargo fmt --all -- --check`
 3. Clippy: `cargo clippy --workspace --all-targets -- -D warnings`
 4. Locked Test: `cargo test --workspace --locked`
-5. Package Subsystems: Verify affected crates across the 25 workspace packages.
+5. Package Subsystems: Verify affected crates across the workspace packages (30 members as of 2026-12-14).
 
 ---
 
 ## 7. Repository Discipline & Collaboration Habits
 
-- **Git Integrity**: Main-only development workflow. Never force-push, rewrite history, or hard-reset away local modifications. Always preserve user work and inspect status before and after edits.
+- **Git Integrity**: history is never rewritten and local modifications are never discarded; work may happen on branches/worktrees per [ADR-0004](docs/adr/0004-owner-authorized-workflow-overrides.md) (owner overrides O1–O5). Always preserve user work and inspect status before and after edits.
 - **Autonomy with Accountability**: Conduct deep research, diagnose root causes, validate fixes, and update docs independently. Escalate only genuine architectural conflicts requiring developer authority.
 - **Durable Handoffs**: At milestones or session ends, provide structured status reports covering exact commands executed, test results, known blockers, and concrete next steps.
 

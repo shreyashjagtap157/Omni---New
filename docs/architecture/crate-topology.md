@@ -2,9 +2,9 @@
 
 **Repository:** `Omni---New`  
 **Branch:** main  
-**Source baseline:** remote `main` at `82c756801c8112a13493ff3231f571db4ea9c17c` (2026-11-23)  
-**Updated:** 2026-11-23  
-**Source:** Cargo workspace manifests; 31 members after isolating C ABI symbol exports from the safe runtime
+**Source baseline:** live workspace manifests (re-verified 2026-12-14 via `cargo metadata` and `omni-topology`)  
+**Updated:** 2026-12-14  
+**Source:** Cargo workspace manifests; 30 members after isolating C ABI symbol exports from the safe runtime
 
 ---
 
@@ -18,7 +18,7 @@ or release gate.
 
 ---
 
-## Workspace Membership (31 crates)
+## Workspace Membership (30 crates)
 
 | Tier | Crate | Path | Role | Cargo.toml deps |
 |------|-------|------|------|-----------------|
