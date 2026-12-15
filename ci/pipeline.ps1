@@ -21,6 +21,10 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[Step] Test strict inventory validator"
+if ($env:CI -eq "true" -and [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+    Write-Host "FATAL: GH_TOKEN is required for inventory commit/run identity verification in CI." -ForegroundColor Red
+    exit 107
+}
 & python ./ci/tests/test_validate_inventory_strict.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

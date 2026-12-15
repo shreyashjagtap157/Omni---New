@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -287,7 +288,7 @@ class StrictInventoryTests(unittest.TestCase):
         self.item(data, "COMP-005")["evidence"]["commit"] = "0" * 40
         result = self.validate_machine_fixture(data)
         self.assertFalse(result["passed"])
-        self.assertTrue(any("COMP-005" in error and "does not exist in repository history" in error for error in result["errors"]))
+        self.assertTrue(any("COMP-005" in error and "absent from both the checkout and GitHub API" in error for error in result["errors"]))
 
     def test_stale_total_fails_with_item_ids(self) -> None:
         data = self.live_machine_data()
@@ -336,6 +337,70 @@ class StrictInventoryTests(unittest.TestCase):
         result = self.validate_machine_fixture(data)
         self.assertFalse(result["passed"])
         self.assertTrue(any("COMP-005" in error and "result" in error for error in result["errors"]))
+
+    @staticmethod
+    def matching_run_status(repository_root: Path, run_id: str) -> tuple[str, str]:
+        heads = {
+            "48831787329": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+            "49494706383": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        }
+        return "present", heads[run_id]
+
+    def test_commit_absent_locally_but_confirmed_by_api_is_accepted(self) -> None:
+        data = self.live_machine_data()
+        with (
+            mock.patch.object(VALIDATOR, "_commit_in_local_object_db", return_value=False),
+            mock.patch.object(VALIDATOR, "_api_commit_status", return_value="present"),
+            mock.patch.object(
+                VALIDATOR,
+                "_api_ci_run_status",
+                side_effect=self.matching_run_status,
+            ),
+        ):
+            result = self.validate_machine_fixture(data)
+        self.assertTrue(result["passed"], VALIDATOR.render_report(result))
+
+    def test_commit_unverifiable_by_checkout_or_api_is_rejected_with_remedy(self) -> None:
+        data = self.live_machine_data()
+        with (
+            mock.patch.object(VALIDATOR, "_commit_in_local_object_db", return_value=False),
+            mock.patch.object(VALIDATOR, "_api_commit_status", return_value="unverifiable"),
+            mock.patch.object(
+                VALIDATOR,
+                "_api_ci_run_status",
+                side_effect=self.matching_run_status,
+            ),
+        ):
+            result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any(
+            "COMP-005" in error
+            and "could not be verified" in error
+            and "full-history checkout" in error
+            and "GH_TOKEN" in error
+            for error in result["errors"]
+        ))
+
+    def test_ci_run_for_different_commit_is_rejected(self) -> None:
+        data = self.live_machine_data()
+
+        def mismatched_run_status(repository_root: Path, run_id: str) -> tuple[str, str]:
+            if run_id == "48831787329":
+                return "present", "f" * 40
+            return self.matching_run_status(repository_root, run_id)
+
+        with mock.patch.object(
+            VALIDATOR,
+            "_api_ci_run_status",
+            side_effect=mismatched_run_status,
+        ):
+            result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any(
+            "COMP-005" in error
+            and "evidence.ci_run 48831787329 is for commit" in error
+            for error in result["errors"]
+        ))
 
 
 if __name__ == "__main__":

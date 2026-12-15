@@ -24,6 +24,10 @@ export CARGO_BUILD_JOBS=1
 export CARGO_BUILD_CODEGEN_UNITS=1
 ./ci/assert-toolchain.sh
 ./ci/test-memory-models.sh
+if [ "${CI:-}" = "true" ] && [ -z "${GH_TOKEN:-}" ]; then
+    echo "FATAL: GH_TOKEN is required for inventory commit/run identity verification in CI." >&2
+    exit 107
+fi
 python3 ./ci/tests/test_validate_inventory_strict.py
 
 test "$(umask)" = "0022" || { echo "FATAL: umask must be 0022." >&2; exit 106; }

@@ -39,6 +39,8 @@ jobs:
         run: ./ci/assert-toolchain.sh
 
       - name: Run complete Linux validation
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./ci/pipeline.sh pr
 
   validate-macos:
@@ -60,6 +62,8 @@ jobs:
         run: ./ci/assert-toolchain.sh
 
       - name: Run complete macOS validation
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./ci/pipeline.sh pr
 
   validate-windows:
@@ -87,6 +91,8 @@ jobs:
 
       - name: Test strict inventory validator
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python ./ci/tests/test_validate_inventory_strict.py
 
       - name: Check formatting
@@ -146,6 +152,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Report strict inventory and source evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 ./ci/validate-inventory-strict.py --informational --json | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Report exact gate blockers

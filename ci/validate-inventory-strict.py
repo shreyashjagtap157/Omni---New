@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -46,7 +47,8 @@ EXCLUSION_STATUS = {
     "COMP-017": "N/A (duplicate of COMP-011; not a separate mandatory requirement)",
     "COMP-018": "N/A (identifier does not exist)",
 }
-CI_RUN_CACHE: dict[str, str | None] = {}
+COMMIT_CACHE: dict[tuple[str, str], str] = {}
+CI_RUN_CACHE: dict[tuple[str, str], tuple[str, str | None]] = {}
 
 
 def _table_cells(line: str) -> list[str]:
@@ -187,7 +189,7 @@ def _run_git(repository_root: Path, arguments: list[str]) -> subprocess.Complete
     )
 
 
-def _commit_exists(repository_root: Path, commit: str) -> bool:
+def _commit_in_local_object_db(repository_root: Path, commit: str) -> bool:
     result = _run_git(repository_root, ["cat-file", "-e", f"{commit}^{{commit}}"])
     return result.returncode == 0
 
@@ -203,29 +205,69 @@ def _repository_slug(repository_root: Path) -> str | None:
     return f"{match.group(1)}/{match.group(2)}"
 
 
-def _ci_run_head_sha(repository_root: Path, run_id: str) -> str | None:
-    if run_id in CI_RUN_CACHE:
-        return CI_RUN_CACHE[run_id]
+def _api_is_available() -> bool:
+    return bool(
+        os.environ.get("GH_TOKEN", "").strip()
+        or os.environ.get("GITHUB_TOKEN", "").strip()
+    )
+
+
+def _gh_api_json(repository_root: Path, endpoint: str) -> tuple[str, str]:
     slug = _repository_slug(repository_root)
-    if slug is None:
-        CI_RUN_CACHE[run_id] = None
-        return None
+    if slug is None or not _api_is_available():
+        return "unverifiable", "GitHub repository slug is unavailable or GH_TOKEN is not set"
     try:
         result = subprocess.run(
-            ["gh", "api", f"repos/{slug}/actions/runs/{run_id}", "--jq", ".head_sha"],
+            ["gh", "api", f"repos/{slug}/{endpoint}"],
             capture_output=True,
             text=True,
             timeout=30,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        CI_RUN_CACHE[run_id] = None
-        return None
-    head_sha = result.stdout.strip().lower() if result.returncode == 0 else ""
-    if not SHA_RE.fullmatch(head_sha):
-        head_sha = ""
-    CI_RUN_CACHE[run_id] = head_sha or None
-    return CI_RUN_CACHE[run_id]
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "unverifiable", str(error)
+    if result.returncode == 0:
+        return "present", result.stdout.strip()
+    detail = (result.stderr or result.stdout).strip()
+    if (
+        re.search(r"\bHTTP\s+404\b|\bNot Found\b", detail, re.IGNORECASE)
+        or (
+            re.search(r"\bHTTP\s+422\b", detail, re.IGNORECASE)
+            and "no commit found" in detail.lower()
+        )
+    ):
+        return "absent", detail or "GitHub API confirmed the object does not exist"
+    return "unverifiable", detail or "GitHub API request failed"
+
+
+def _api_commit_status(repository_root: Path, commit: str) -> str:
+    cache_key = (str(repository_root), commit)
+    if cache_key not in COMMIT_CACHE:
+        status, _ = _gh_api_json(repository_root, f"commits/{commit}")
+        COMMIT_CACHE[cache_key] = status
+    return COMMIT_CACHE[cache_key]
+
+
+def _resolve_commit(repository_root: Path, commit: str) -> str:
+    if _commit_in_local_object_db(repository_root, commit):
+        return "present"
+    return _api_commit_status(repository_root, commit)
+
+
+def _api_ci_run_status(repository_root: Path, run_id: str) -> tuple[str, str | None]:
+    cache_key = (str(repository_root), run_id)
+    if cache_key not in CI_RUN_CACHE:
+        status, payload = _gh_api_json(repository_root, f"actions/runs/{run_id}")
+        head_sha: str | None = None
+        if status == "present":
+            try:
+                candidate = str(json.loads(payload)["head_sha"]).lower()
+                if SHA_RE.fullmatch(candidate):
+                    head_sha = candidate
+            except (json.JSONDecodeError, KeyError, TypeError):
+                status = "unverifiable"
+        CI_RUN_CACHE[cache_key] = (status, head_sha)
+    return CI_RUN_CACHE[cache_key]
 
 
 def _machine_inventory_errors(
@@ -247,10 +289,19 @@ def _machine_inventory_errors(
         errors.append(
             "ALL mandatory items: ci/inventory.json verified_at_commit must be 40 lowercase hexadecimal characters."
         )
-    elif not _commit_exists(repository_root, snapshot_commit):
-        errors.append(
-            f"ALL mandatory items: verified_at_commit {snapshot_commit} does not exist in repository history."
-        )
+    else:
+        snapshot_status = _resolve_commit(repository_root, snapshot_commit)
+        if snapshot_status == "absent":
+            errors.append(
+                f"ALL mandatory items: verified_at_commit {snapshot_commit} is absent from both "
+                "the checkout and GitHub API (does not exist)."
+            )
+        elif snapshot_status == "unverifiable":
+            errors.append(
+                f"ALL mandatory items: verified_at_commit {snapshot_commit} could not be verified: "
+                "it is absent from the checkout and the GitHub API was unavailable or unauthenticated. "
+                "Use a full-history checkout or authenticated gh with GH_TOKEN."
+            )
 
     mandatory = data.get("mandatory")
     if not isinstance(mandatory, list):
@@ -374,8 +425,19 @@ def _machine_inventory_errors(
         commit = evidence.get("commit")
         if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
             errors.append(f"{item_id}: Verified evidence.commit must be 40 lowercase hexadecimal characters.")
-        elif not _commit_exists(repository_root, commit):
-            errors.append(f"{item_id}: evidence commit does not exist in repository history: {commit}.")
+        else:
+            commit_status = _resolve_commit(repository_root, commit)
+            if commit_status == "absent":
+                errors.append(
+                    f"{item_id}: evidence commit is absent from both the checkout and GitHub API "
+                    f"(does not exist): {commit}."
+                )
+            elif commit_status == "unverifiable":
+                errors.append(
+                    f"{item_id}: evidence commit could not be verified: it is absent from the checkout "
+                    "and the GitHub API was unavailable or unauthenticated. Use a full-history checkout "
+                    f"or authenticated gh with GH_TOKEN: {commit}."
+                )
         run_id = evidence.get("ci_run")
         if run_id is None:
             if not isinstance(result, str) or not re.search(r"exit(?:\s+code)?\s+0", result, re.IGNORECASE):
@@ -387,9 +449,17 @@ def _machine_inventory_errors(
             if not RUN_RE.fullmatch(run_text):
                 errors.append(f"{item_id}: evidence.ci_run must be a real positive run identifier or null.")
             else:
-                run_head = _ci_run_head_sha(repository_root, run_text)
-                if run_head is None:
-                    errors.append(f"{item_id}: evidence.ci_run {run_text} could not be verified as a real hosted run.")
+                run_status, run_head = _api_ci_run_status(repository_root, run_text)
+                if run_status == "absent":
+                    errors.append(
+                        f"{item_id}: evidence.ci_run {run_text} does not exist "
+                        "(GitHub API returned HTTP 404)."
+                    )
+                elif run_status == "unverifiable" or run_head is None:
+                    errors.append(
+                        f"{item_id}: evidence.ci_run {run_text} could not be verified because the "
+                        "GitHub API was unavailable or unauthenticated. Use authenticated gh with GH_TOKEN."
+                    )
                 elif isinstance(commit, str) and SHA_RE.fullmatch(commit) and run_head != commit:
                     errors.append(
                         f"{item_id}: evidence.ci_run {run_text} is for commit {run_head}, not evidence commit {commit}."
