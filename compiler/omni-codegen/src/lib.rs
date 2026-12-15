@@ -36,9 +36,10 @@ const BUILTINS: &[&str] = &[
 ///
 /// `input_len` needs no data object (its result is a constant), but
 /// `input_byte` reads from the embedded source bytes and `print_int` writes
-/// through libc `printf` using an embedded format string. `read_file_*`
-/// builtins are not natively implemented yet because `String` has no native
-/// ABI representation; they lower to their "unreadable" defaults.
+/// through libc `putchar` using in-generated-code decimal conversion (no
+/// embedded format string). `read_file_*` builtins are not natively
+/// implemented yet because `String` has no native ABI representation; they
+/// lower to their "unreadable" defaults.
 //
 // On arm64 macOS PIC, a `symbol_value` reference to a data symbol goes through
 // the Mach-O GOT (`ARM64_RELOC_GOT_LOAD_PAGE21/PAGEOFF12`), and Apple's ld64
@@ -47,10 +48,8 @@ const BUILTINS: &[&str] = &[
 // data. `Linkage::Export` (fully external, dynamic) makes ld64 bind the GOT
 // slot. On non-PIC targets absolute addressing is used, so linkage is harmless.
 struct BuiltinState {
-    /// Imported `printf` for `print_int`, declared lazily on first use.
-    printf_func: Option<FuncId>,
-    /// Embedded `"%lld\n\0"` format string for `print_int`, declared lazily.
-    format_data: Option<DataId>,
+    /// Imported `putchar` for `print_int`, declared lazily on first use.
+    putchar_func: Option<FuncId>,
     /// Embedded source bytes for `input_byte`.
     source_data: Option<DataId>,
     source_len: usize,
@@ -65,8 +64,7 @@ struct BuiltinState {
 impl BuiltinState {
     fn new(source_len: usize) -> Self {
         Self {
-            printf_func: None,
-            format_data: None,
+            putchar_func: None,
             source_data: None,
             source_len,
             mode_data: None,
@@ -78,29 +76,27 @@ impl BuiltinState {
         BUILTINS.contains(&fn_name)
     }
 
-    /// Lazily declare libc `printf` and its format string. Called only when a
-    /// `print_int` call site is actually emitted, so unused builtins leave no
-    /// unresolved `printf` import behind.
-    fn ensure_printf(&mut self, module: &mut ObjectModule) -> Result<(FuncId, DataId), String> {
-        if let (Some(func), Some(data)) = (self.printf_func, self.format_data) {
-            return Ok((func, data));
+    /// Lazily declare libc `putchar`. Called only when a `print_int` call
+    /// site is actually emitted, so unused builtins leave no unresolved
+    /// `putchar` import behind. `putchar(int) -> int` is a fixed-argument
+    /// C function (not variadic), so its argument passing convention is the
+    /// same on every platform including Apple ARM64 where variadic `printf`
+    // passes arguments on the stack.
+    fn ensure_putchar(&mut self, module: &mut ObjectModule) -> Result<FuncId, String> {
+        if let Some(func) = self.putchar_func {
+            return Ok(func);
         }
-        let printf_signature = {
+        let putchar_signature = {
             let mut sig = Signature::new(module.isa().default_call_conv());
-            sig.params.push(AbiParam::new(types::I64)); // format string pointer
-            sig.params.push(AbiParam::new(types::I64)); // integer value
-            sig.returns.push(AbiParam::new(types::I32)); // char count (ignored)
+            sig.params.push(AbiParam::new(types::I32)); // character to write
+            sig.returns.push(AbiParam::new(types::I32)); // character written (ignored)
             sig
         };
         let func = module
-            .declare_function("printf", Linkage::Import, &printf_signature)
+            .declare_function("putchar", Linkage::Import, &putchar_signature)
             .map_err(|e| format!("Builtin declaration error: {}", e))?;
-        let data = module
-            .declare_data("__omni_format_printf", Linkage::Export, false, false)
-            .map_err(|e| format!("Builtin data declaration error: {}", e))?;
-        self.printf_func = Some(func);
-        self.format_data = Some(data);
-        Ok((func, data))
+        self.putchar_func = Some(func);
+        Ok(func)
     }
 
     /// Lazily declare the embedded `"r\0"` mode string used by `fopen` in
@@ -535,8 +531,8 @@ fn compile_mir_program(
     let mut builtins = BuiltinState::new(source_bytes.len());
 
     // Host-provided builtins that the native backend implements directly.
-    // `printf` and its format string are declared lazily on first `print_int`
-    // call so object files without `print_int` carry no unresolved imports.
+    // `putchar` is declared lazily on first `print_int` call so object files
+    // without `print_int` carry no unresolved imports.
     // Builtins are skipped as regular functions below: their bodies are
     // trivial literals, and calls to them are lowered inline instead.
     if !source_bytes.is_empty() {
@@ -1317,13 +1313,6 @@ fn compile_mir_program(
     }
 
     // Define the embedded data objects referenced by builtin call sites.
-    if let Some(data_id) = builtins.format_data {
-        let mut desc = DataDescription::new();
-        desc.define(b"%lld\n\0".to_vec().into_boxed_slice());
-        module
-            .define_data(data_id, &desc)
-            .map_err(|e| format!("Builtin data definition error: {}", e))?;
-    }
     if let Some(data_id) = builtins.source_data {
         let mut desc = DataDescription::new();
         desc.define(source_bytes.to_vec().into_boxed_slice());
@@ -1358,8 +1347,9 @@ fn compile_mir_program(
 /// code, so the compiled binary behaves like the reference machine instead of
 /// lowering to the trivial monomorphized body that just returns 0.
 ///
-/// - `print_int(value)` -> imports libc `printf` with an embedded
-///   `"%lld\n\0"` format string, writes to stdout, returns `value`.
+/// - `print_int(value)` -> imports libc `putchar` and converts `value` to
+///   signed decimal digits in generated code (sign, digits, newline), writes
+///   them to stdout, returns `value`.
 /// - `input_len()` -> the constant number of embedded source bytes.
 /// - `input_byte(index)` -> loads the byte at `index` from the embedded source
 ///   bytes (0 when out of bounds), matching `Interpreter` semantics exactly.
@@ -1759,25 +1749,142 @@ fn emit_builtin_call(
                 &std::collections::HashMap::new(),
                 value,
             )?;
-            // Lazily declare printf and its format string on first use, so
-            // object files without `print_int` carry no unresolved imports.
-            let (printf_func, format_data) = builtins.ensure_printf(module)?;
-            // Load the address of the embedded `"%lld\n\0"` format string.
-            let format_name_ref = builder.func.declare_imported_user_function(UserExternalName {
-                namespace: 1,
-                index: format_data.as_u32(),
+            // Lazily declare libc `putchar` on first use. `putchar(int) -> int`
+            // is a fixed-argument C function (not variadic), so its argument
+            // passing convention is identical on every platform including
+            // Apple ARM64 where variadic `printf` passes arguments on the
+            // stack.
+            let putchar_func = builtins.ensure_putchar(module)?;
+            let putchar_ref = module.declare_func_in_func(putchar_func, builder.func);
+
+            // Stack slots: 20-byte digit buffer, digit count (i64), magnitude (i64).
+            let digit_buffer_slot = builder.create_sized_stack_slot(StackSlotData {
+                kind: StackSlotKind::ExplicitSlot,
+                size: 20,
+                align_shift: 0,
             });
-            let format_gv = builder.func.create_global_value(GlobalValueData::Symbol {
-                name: ExternalName::user(format_name_ref),
-                offset: Imm64::new(0),
-                colocated: true,
-                tls: false,
+            let digit_count_slot = builder.create_sized_stack_slot(StackSlotData {
+                kind: StackSlotKind::ExplicitSlot,
+                size: 8,
+                align_shift: 3,
             });
-            let fmt_ptr = builder.ins().symbol_value(types::I64, format_gv);
-            // Import libc `printf` into this function and call it.
-            let printf_ref = module.declare_func_in_func(printf_func, builder.func);
-            let _call = builder.ins().call(printf_ref, &[fmt_ptr, value]);
-            // `printf` returns a char count; the builtin returns `value`.
+            let magnitude_slot = builder.create_sized_stack_slot(StackSlotData {
+                kind: StackSlotKind::ExplicitSlot,
+                size: 8,
+                align_shift: 3,
+            });
+
+            let zero = builder.ins().iconst(types::I64, 0);
+            let one = builder.ins().iconst(types::I64, 1);
+            let ten = builder.ins().iconst(types::I64, 10);
+            let minus_char = builder.ins().iconst(types::I32, 45); // '-'
+            let zero_char = builder.ins().iconst(types::I32, 48); // '0'
+            let newline_char = builder.ins().iconst(types::I32, 10); // '\n'
+
+            // is_negative = value < 0 (signed comparison).
+            let is_negative = builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+
+            // magnitude = if is_negative { -value } else { value }.
+            // For i64::MIN, negation wraps to MIN, which as u64 is the correct
+            // magnitude (0x8000_0000_0000_0000 = 9223372036854775808).
+            let neg_value = builder.ins().isub(zero, value);
+            let magnitude = builder.ins().select(is_negative, neg_value, value);
+
+            // Store magnitude and initialise digit_count = 0.
+            builder.ins().stack_store(magnitude, magnitude_slot, 0);
+            builder.ins().stack_store(zero, digit_count_slot, 0);
+
+            // Base address of the digit buffer (computed before the loop so it
+            // dominates all exit blocks).
+            let buf_addr = builder.ins().stack_addr(emitter.pointer_type, digit_buffer_slot, 0);
+
+            // ---- Digit extraction loop: while magnitude != 0 ----
+            let extract_done = builder.create_block();
+            let extract_loop = builder.create_block();
+            builder.append_block_param(extract_loop, types::I64);
+            let extract_body = builder.create_block();
+
+            let initial_mag = builder.ins().stack_load(types::I64, magnitude_slot, 0);
+            builder.ins().jump(extract_loop, &[initial_mag]);
+
+            builder.switch_to_block(extract_loop);
+            let mag = builder.block_params(extract_loop)[0];
+            let mag_is_zero = builder.ins().icmp(IntCC::Equal, mag, zero);
+            builder.ins().brif(mag_is_zero, extract_done, &[], extract_body, &[]);
+
+            builder.switch_to_block(extract_body);
+            // digit = magnitude % 10 (unsigned).
+            let digit = builder.ins().urem(mag, ten);
+            // digit_char = digit + '0' (as i8). digit is I64; narrow to I32 with
+            // ireduce (uextend would be the wrong direction, I64 -> I32).
+            let digit_i32 = builder.ins().ireduce(types::I32, digit);
+            let digit_char = builder.ins().iadd(digit_i32, zero_char);
+            let digit_byte = builder.ins().ireduce(types::I8, digit_char);
+            // Store at buffer[digit_count].
+            let count = builder.ins().stack_load(types::I64, digit_count_slot, 0);
+            let elem_addr = builder.ins().iadd(buf_addr, count);
+            builder.ins().store(MemFlags::trusted(), digit_byte, elem_addr, 0);
+            // digit_count += 1.
+            let new_count = builder.ins().iadd(count, one);
+            builder.ins().stack_store(new_count, digit_count_slot, 0);
+            // magnitude = magnitude / 10 (unsigned).
+            let new_mag = builder.ins().udiv(mag, ten);
+            builder.ins().stack_store(new_mag, magnitude_slot, 0);
+            builder.ins().jump(extract_loop, &[new_mag]);
+
+            builder.switch_to_block(extract_done);
+
+            // ---- If negative, emit '-' ----
+            let skip_minus = builder.create_block();
+            let emit_minus = builder.create_block();
+            builder.ins().brif(is_negative, emit_minus, &[], skip_minus, &[]);
+
+            builder.switch_to_block(emit_minus);
+            builder.ins().call(putchar_ref, &[minus_char]);
+            builder.ins().jump(skip_minus, &[]);
+
+            builder.switch_to_block(skip_minus);
+
+            // ---- If digit_count == 0, emit '0' (value was zero). ----
+            let count_val = builder.ins().stack_load(types::I64, digit_count_slot, 0);
+            let count_is_zero = builder.ins().icmp(IntCC::Equal, count_val, zero);
+            let emit_zero_digit = builder.create_block();
+            let emit_reverse_init = builder.create_block();
+            let emit_reverse_loop = builder.create_block();
+            builder.append_block_param(emit_reverse_loop, types::I64);
+            let emit_newline = builder.create_block();
+            builder.ins().brif(count_is_zero, emit_zero_digit, &[], emit_reverse_init, &[]);
+
+            builder.switch_to_block(emit_zero_digit);
+            builder.ins().call(putchar_ref, &[zero_char]);
+            builder.ins().jump(emit_newline, &[]);
+
+            builder.switch_to_block(emit_reverse_init);
+            let start_counter = builder.ins().isub(count_val, one);
+            builder.ins().jump(emit_reverse_loop, &[start_counter]);
+
+            builder.switch_to_block(emit_reverse_loop);
+            let counter = builder.block_params(emit_reverse_loop)[0];
+            let counter_neg = builder.ins().icmp(IntCC::SignedLessThan, counter, zero);
+            let emit_loop_body = builder.create_block();
+            builder.ins().brif(counter_neg, emit_newline, &[], emit_loop_body, &[]);
+
+            builder.switch_to_block(emit_loop_body);
+            // char = buffer[counter].
+            let char_addr = builder.ins().iadd(buf_addr, counter);
+            let char_val = builder.ins().load(types::I8, MemFlags::trusted(), char_addr, 0);
+            let char_val_ext = builder.ins().uextend(types::I32, char_val);
+            builder.ins().call(putchar_ref, &[char_val_ext]);
+            // counter -= 1.
+            let next_counter = builder.ins().isub(counter, one);
+            builder.ins().jump(emit_reverse_loop, &[next_counter]);
+
+            builder.switch_to_block(emit_newline);
+
+            // ---- putchar('\n') ----
+            builder.ins().call(putchar_ref, &[newline_char]);
+
+            // `print_int` returns `value`.
             value
         }
         BUILTIN_INPUT_LEN => builder.ins().iconst(types::I64, builtins.source_len as i64),

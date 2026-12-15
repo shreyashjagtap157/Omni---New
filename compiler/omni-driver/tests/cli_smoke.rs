@@ -1824,6 +1824,253 @@ fn test_input_i64_reads_little_endian_word_from_source_bytes() {
     assert_eq!(native_ints, interp_ints, "interpreter and native input_i64 disagree");
 }
 
+/// Independent source-byte verification that does not invoke `print_int`.
+/// Uses the ten-byte fixture [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], calls
+/// `input_i64(0)` and `input_i64(2)`, compares against the expected little
+/// endian values, and returns a distinctive exit code (17 on success, 31 on
+/// failure). Compares interpreter and native process exit codes rather than
+/// printed output, isolating the embedded-data access path from the printing
+/// ABI.
+#[test]
+fn test_input_i64_source_bytes_exit_code() {
+    let bytes: Vec<u8> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let expected_at_0 = i64::from_le_bytes([1, 2, 3, 4, 5, 6, 7, 8]); // 578437695752307201
+    let expected_at_2 = i64::from_le_bytes([3, 4, 5, 6, 7, 8, 9, 10]); // 723118041428460547
+
+    let temp = TempTestDir::new("input_i64_exit");
+    let fixture = temp.path().join("fixture.bin");
+    std::fs::write(&fixture, &bytes).expect("write fixture bytes");
+
+    let program = format!(
+        "fn main() -> i64 {{\n\
+         let v0 = input_i64(0);\n\
+         let v2 = input_i64(2);\n\
+         if v0 == {} && v2 == {} {{\n\
+             return 17;\n\
+         }} else {{\n\
+             return 31;\n\
+         }}\n\
+         }}\n",
+        expected_at_0, expected_at_2
+    );
+    let source = temp.source("input_i64_exit.omni", &program);
+
+    // Interpreter: --source-bytes overrides the input builtins' source bytes.
+    // The interpreter driver prints "Exit code: N" to stdout and always
+    // exits with process code 0; the return value is in the printed line.
+    let interp_output = Command::new(DRIVER)
+        .arg("--source-bytes")
+        .arg(&fixture)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter input_i64_exit must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    let interp_exit = interp_stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Exit code: "))
+        .and_then(|s| s.parse::<i32>().ok())
+        .expect("interpreter must print 'Exit code: N'");
+
+    // Native: compile with --source-bytes, link, run, compare exit codes.
+    let object = temp.path().join("input_i64_exit.o");
+    let executable = temp.path().join("input_i64_exit");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg("--source-bytes")
+        .arg(&fixture)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native input_i64_exit compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native input_i64_exit link failed");
+    let native_run =
+        Command::new(&executable).output().expect("linked native input_i64_exit must run");
+    let native_exit = native_run.status.code().expect("native exit code");
+
+    assert_eq!(
+        interp_exit, native_exit,
+        "interpreter and native input_i64_exit exit codes disagree"
+    );
+    assert_eq!(interp_exit, 17, "input_i64_exit should return 17 on success, got {}", interp_exit);
+}
+
+/// `print_int` exact-output tests: verify each integer is printed as signed
+/// decimal followed by a newline, under both interpreter and native backends.
+/// Includes zero, positive, negative, i64::MAX and i64::MIN (the latter
+/// exercises unsigned magnitude handling so negating i64::MIN cannot overflow).
+#[test]
+fn test_print_int_exact_output_zero() {
+    test_print_int_exact("0", 0, "0");
+}
+
+#[test]
+fn test_print_int_exact_output_positive() {
+    test_print_int_exact("42", 42, "42");
+}
+
+#[test]
+fn test_print_int_exact_output_negative() {
+    test_print_int_exact("-7", -7, "-7");
+}
+
+#[test]
+fn test_print_int_exact_output_i64_max() {
+    test_print_int_exact("i64_MAX", i64::MAX, "9223372036854775807");
+}
+
+#[test]
+fn test_print_int_exact_output_i64_min() {
+    // Construct i64::MIN without overflow: `-9223372036854775807 - 1`.
+    // The literal `-9223372036854775807` fits in i64, and subtracting 1
+    // gives the minimum without intermediate overflow.
+    let min_expr = "-9223372036854775807 - 1";
+    test_print_int_expr("i64_MIN", min_expr, "-9223372036854775808");
+}
+
+/// Shared helper: print a single `i64` under both backends and assert exact
+/// printed output. `label` names the case for diagnostics; `value` is the
+/// Omni literal; `expected` is the exact stdout the native binary must emit
+/// (without trailing newline, which `print_int` appends).
+fn test_print_int_exact(label: &str, value: i64, expected: &str) {
+    let temp = TempTestDir::new(format!("print_int_{label}").as_str());
+    let source = temp.source(
+        "print_int_exact.omni",
+        &format!("fn main() -> i64 {{\n    print_int({value});\n    return 0;\n}}\n"),
+    );
+
+    // Interpreter prints "Exit code: 0" to stdout and exits 0.
+    let interp_output = Command::new(DRIVER)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter print_int({label}) must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    assert!(
+        interp_stdout.contains(expected),
+        "interpreter print_int({label}) must print {expected:?}, got stdout: {interp_stdout}"
+    );
+
+    // Native: compile, link, run, capture stdout.
+    let object = temp.path().join("print_int_exact.o");
+    let executable = temp.path().join("print_int_exact");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native print_int({label}) compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native print_int({label}) link failed");
+    let native_run =
+        Command::new(&executable).output().expect("linked native print_int({label}) must run");
+    let native_stdout = String::from_utf8_lossy(&native_run.stdout);
+    assert!(
+        native_stdout.contains(expected),
+        "native print_int({label}) must print {expected:?}, got stdout: {native_stdout}"
+    );
+}
+
+/// Shared helper: print an expression under both backends and assert exact
+/// printed output. Used for edge cases like i64::MIN that cannot be expressed
+/// as a literal without overflow.
+fn test_print_int_expr(label: &str, expr: &str, expected: &str) {
+    let temp = TempTestDir::new(format!("print_int_{label}").as_str());
+    let source = temp.source(
+        "print_int_exact.omni",
+        &format!("fn main() -> i64 {{\n    print_int({expr});\n    return 0;\n}}\n"),
+    );
+
+    // Interpreter prints "Exit code: 0" to stdout and exits 0.
+    let interp_output = Command::new(DRIVER)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        interp_output.status.success(),
+        "interpreter print_int({label}) must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&interp_output.stdout),
+        String::from_utf8_lossy(&interp_output.stderr)
+    );
+    let interp_stdout = String::from_utf8_lossy(&interp_output.stdout);
+    assert!(
+        interp_stdout.contains(expected),
+        "interpreter print_int({label}) must print {expected:?}, got stdout: {interp_stdout}"
+    );
+
+    // Native: compile, link, run, capture stdout.
+    let object = temp.path().join("print_int_exact.o");
+    let executable = temp.path().join("print_int_exact");
+    let native_output = Command::new(DRIVER)
+        .arg("--native")
+        .arg("--output")
+        .arg(&object)
+        .arg(&source)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("driver must be launchable");
+    assert!(
+        native_output.status.success(),
+        "native print_int({label}) compilation must succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&native_output.stdout),
+        String::from_utf8_lossy(&native_output.stderr)
+    );
+    let link_status = Command::new("cc")
+        .arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .expect("system C linker is required for native differential execution");
+    assert!(link_status.success(), "native print_int({label}) link failed");
+    let native_run =
+        Command::new(&executable).output().expect("linked native print_int({label}) must run");
+    let native_stdout = String::from_utf8_lossy(&native_run.stdout);
+    assert!(
+        native_stdout.contains(expected),
+        "native print_int({label}) must print {expected:?}, got stdout: {native_stdout}"
+    );
+}
+
 /// End-to-end self-hosted component chaining: the names resolver's output
 /// (2550016) is encoded as 8 little-endian bytes and fed as the input_i64
 /// seed to chain_seed.omni via --source-bytes, under both backends. Verifies
