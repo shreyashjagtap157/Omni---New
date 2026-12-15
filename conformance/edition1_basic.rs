@@ -128,7 +128,7 @@ fn run_native(source: &str) -> i64 {
         String::from_utf8_lossy(&emit.stderr)
     );
 
-    native_exec::link_executable(&object_path, &executable_path)
+    let executable_path = native_exec::link_executable(&object_path, &executable_path)
         .unwrap_or_else(|error| panic!("native conformance link failed: {error}"));
 
     let run = Command::new(&executable_path)
