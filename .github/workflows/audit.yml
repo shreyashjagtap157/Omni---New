@@ -1,0 +1,46 @@
+name: Omni Audit Evidence
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omni-audit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit-evidence:
+    name: Audit environment and required records
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Commit-existence and origin/main ancestry checks require the history.
+          fetch-depth: 0
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95.0
+          targets: x86_64-unknown-linux-gnu,riscv64gc-unknown-none-elf
+          components: rustfmt,clippy,rust-src,llvm-tools-preview
+
+      - name: Audit environment
+        run: ./ci/audit-environment.sh
+
+      - name: Validate discrepancy register
+        run: python3 ./ci/tests/test_discrepancy_register.py
+
+      - name: Validate installer qualification documentation
+        run: python3 ./ci/tests/test_installer_qualification_doc.py
