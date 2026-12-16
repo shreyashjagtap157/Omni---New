@@ -250,7 +250,7 @@ $report = @"
 **Commit Date:** $commitDate
 **Build Date:** $buildDate
 **Platform:** $platform
-**Working Tree:** $workingTreeState
+**Working Tree at start:** $workingTreeState
 
 ## Verification Results
 
@@ -258,7 +258,7 @@ Each row records one external command executed by this script. The exit status i
 
 | Check | Exact command | Exit status | Observed result |
 |---|---|---:|---|
-| Working-tree status observation | ``git status --short`` | $gitStatusExitCode | Command succeeded; working tree $workingTreeState |
+| Working-tree status observation | ``git status --short`` | $gitStatusExitCode | Command succeeded; working tree $workingTreeState at start |
 | Commit identity | ``git rev-parse HEAD`` | $commitExitCode | Commit SHA: $commit |
 | Commit timestamp | ``git log -1 --format=%ci`` | $commitDateExitCode | $commitDate |
 | Release workspace build | ``cargo build --workspace --locked --release`` | $buildExitCode | PASS |
