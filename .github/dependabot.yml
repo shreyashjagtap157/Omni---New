@@ -5,11 +5,62 @@
 
 version: 2
 updates:
+  # The root workspace. Every workspace member's dependency set is covered here.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "cargo"
-    directory: "/tests/fuzz"
-    schedule:
-      interval: "weekly"
+    # MSRV guard for the Rust 1.95.0 pin in rust-toolchain.toml. Published
+    # releases in these ranges declare rustc > 1.95.0: cranelift 0.136.0+
+    # requires rustc 1.96.0 or newer, and wasmtime-internal-core 49.0.0+
+    # requires rustc 1.96.0 or newer. These ranges are bounded by the pinned
+    # toolchain and must be revisited when the toolchain pin moves.
+    #
+    # cranelift-object 0.135.11 is MSRV-compatible, but PR #54 proved that its
+    # API change requires a dedicated source migration. Ignore that exact
+    # release until that migration is implemented and qualified.
+    ignore:
+      - dependency-name: "cranelift-assembler-x64"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-bforest"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-codegen"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-codegen-shared"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-control"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-entity"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-frontend"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-isle"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-module"
+        versions: [">=0.136.0"]
+      - dependency-name: "cranelift-object"
+        versions: ["0.135.11", ">=0.136.0"]
+      - dependency-name: "cranelift-srcgen"
+        versions: [">=0.136.0"]
+      - dependency-name: "wasmtime-internal-core"
+        versions: [">=49.0.0"]
+
+# `tests/fuzz` is deliberately NOT listed as a second Cargo directory.
+#
+# It is a separate Cargo workspace (its own `[workspace]` table) whose path
+# dependencies point back into the root workspace's crates. Those crates
+# inherit `lints.workspace = true` from the root manifest, and Dependabot's
+# Cargo updater copies a directory's path dependencies into a temporary
+# directory without the root workspace manifest. Every run therefore failed
+# with `dependency_file_not_resolvable` / "error inheriting `lints` from
+# workspace root manifest's `workspace.lints` ... failed to find a workspace
+# root" (see run 49264489487 on commit 24b906b), which produced a permanently
+# red scheduled workflow that carried no signal.
+#
+# Listing it was never able to succeed, so it is removed rather than left to
+# fail. The residual gap is that `libfuzzer-sys`, the fuzz crate's only
+# external dependency, is not tracked by Dependabot. Closing that gap
+# requires either folding the fuzz crate into the root workspace (which would
+# pull `libfuzzer-sys` into the locked workspace build and the qualification
+# gates) or auditing that dependency in a dedicated job. Both are tracked as
+# an open item rather than being papered over here.

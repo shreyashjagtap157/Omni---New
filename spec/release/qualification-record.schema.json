@@ -13,14 +13,22 @@
     "total_mandatory_items",
     "verified_gaps",
     "formal_status",
-    "attester",
-    "attestation_date",
     "spec_digest",
     "blocked_reasons",
     "adr_revision"
   ],
 
   "properties": {
+    "version": {
+      "type": "string",
+      "description": "Qualification-record schema version carried by the record."
+    },
+
+    "record_version": {
+      "type": "string",
+      "description": "Version of the qualification-record format carried by the record."
+    },
+
     "commit_sha": {
       "type": "string",
       "description": "Exact 40-character lowercase Git commit SHA that was qualified.",
@@ -115,88 +123,106 @@
         },
         "artifact_urls": {
           "type": "array",
-          "type": "string",
-          "format": "uri",
+          "items": {
+            "type": "string",
+            "format": "uri"
+          },
           "description": "URLs to the CI job artifacts (logs, reports, SBOMs, checksums)."
         }
-      },
-      "description": "Optional references to CI runs that supported the technical_status. At minimum, the run IDs and conclusions should be present when the technical_status is 'passed' or 'failed'."
+      }
     }
   },
 
   "additionalProperties": false,
 
   "if": {
+    "required": ["formal_status"],
     "properties": {
       "formal_status": {
-        "enum": ["approved"]
-      }
-    },
-    "then": {
-      "required": [
-        "attester",
-        "attestation_date"
-      ],
-      "properties": {
-        "attester": {
-          "type": "string",
-          "pattern": "^[^@\\s]+@[^@\\s]+$",
-          "description": "Email-style identifier for the attester. Required when formal_status is 'approved'."
-        },
-        "attestation_date": {
-          "type": "string",
-          "format": "date-time",
-          "description": "ISO 8601 date-time when the formal attestation was recorded. Required when formal_status is 'approved'."
-        }
-      ]
-    }
-  },
-
-  "if": {
-    "properties": {
-      "formal_status": {
-        "enum": ["pending"]
-      }
-    },
-    "then": {
-      "properties": {
-        "attester": {
-          "type": "string",
-          "description": "Identity may be present but is not required when formal_status is 'pending' (Alternative C in effect)."
-        },
-        "attestation_date": {
-          "type": "string",
-          "format": "date-time",
-          "description": "May be present but not required when formal_status is 'pending'."
-        }
+        "enum": ["approved", "pending", "rejected"]
       }
     }
   },
-
-  "if": {
-    "properties": {
-      "formal_status": {
-        "enum": ["rejected"]
-      }
-    },
-    "then": {
-      "required": [
-        "blocked_reasons",
-        "attester"
-      ],
-      "properties": {
-        "blocked_reasons": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "description": "Must explain why qualification was rejected. At minimum one entry required."
+  "then": {
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "formal_status": {
+              "enum": ["approved"]
+            }
           }
         },
-        "attester": {
-          "type": "string",
-          "description": "Identity of person/body who rejected the qualification."
+        "then": {
+          "required": [
+            "attester",
+            "attestation_date"
+          ],
+          "properties": {
+            "attester": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "Email-style identifier for the attester. Required when formal_status is 'approved'."
+            },
+            "attestation_date": {
+              "type": "string",
+              "format": "date-time",
+              "description": "ISO 8601 date-time when the formal attestation was recorded. Required when formal_status is 'approved'."
+            }
+          }
         }
-      ]
-    }
+      },
+      {
+        "if": {
+          "properties": {
+            "formal_status": {
+              "enum": ["pending"]
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "attester": {
+              "type": "string",
+              "description": "Identity may be present but is not required when formal_status is 'pending' (Alternative C in effect)."
+            },
+            "attestation_date": {
+              "type": "string",
+              "format": "date-time",
+              "description": "May be present but not required when formal_status is 'pending'."
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "formal_status": {
+              "enum": ["rejected"]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "blocked_reasons",
+            "attester"
+          ],
+          "properties": {
+            "blocked_reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "description": "Must explain why qualification was rejected. At minimum one entry required."
+              }
+            },
+            "attester": {
+              "type": "string",
+              "description": "Identity of person/body who rejected the qualification."
+            }
+          }
+        }
+      }
+    ]
   }
 }

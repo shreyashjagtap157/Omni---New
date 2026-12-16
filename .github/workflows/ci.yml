@@ -95,6 +95,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python ./ci/tests/test_validate_inventory_strict.py
 
+      - name: Test qualification record schema
+        shell: pwsh
+        run: python ./ci/tests/test_qualification_record_schema.py
+
       - name: Check formatting
         shell: pwsh
         run: cargo fmt --all -- --check
