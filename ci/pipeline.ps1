@@ -24,6 +24,10 @@ Write-Host "[Step] Test strict inventory validator"
 & python ./ci/tests/test_validate_inventory_strict.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "[Step] Test qualification record schema"
+& python ./ci/tests/test_qualification_record_schema.py
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # Umask equivalent (Windows ACLs are not POSIX; skip the 0022 check).
 
 # Formatting check.
