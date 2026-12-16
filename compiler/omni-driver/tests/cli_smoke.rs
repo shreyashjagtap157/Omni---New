@@ -284,7 +284,7 @@ fn test_read_file_len_native_agrees_with_interpreter() {
     let executable = native_exec::link_executable(&object, &executable)
         .unwrap_or_else(|error| panic!("native read_file_len link failed: {error}"));
     let native_run =
-        Command::new(&executable).output().expect("linked native read_file_len must run");
+        native_exec::run_executable(&executable).expect("linked native read_file_len must run");
     let native_code =
         native_run.status.code().expect("native read_file_len must produce an exit code");
     assert_eq!(
@@ -615,7 +615,7 @@ fn assert_self_host_component_agrees(component: &str, expected_interpreter_value
         .unwrap_or_else(|error| panic!("native {component} link failed: {error}"));
 
     let native_run =
-        Command::new(&executable).output().expect("linked native {component} must run");
+        native_exec::run_executable(&executable).expect("linked native {component} must run");
     assert!(
         native_run.status.code().is_some(),
         "native {component} execution must produce a result: stdout={} stderr={}",
@@ -703,7 +703,8 @@ fn assert_self_host_lexer_streams_agree() {
     );
     let executable = native_exec::link_executable(&object, &executable)
         .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-    let native_run = Command::new(&executable).output().expect("linked native lexer must run");
+    let native_run =
+        native_exec::run_executable(&executable).expect("linked native lexer must run");
     let native_ints = extract_all_ints(&String::from_utf8_lossy(&native_run.stdout));
 
     assert_eq!(
@@ -774,7 +775,7 @@ fn test_self_host_lexer_skips_block_comments() {
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-        let run = Command::new(&executable).output().expect("native lexer must run");
+        let run = native_exec::run_executable(&executable).expect("native lexer must run");
         assert!(
             run.status.success(),
             "native lexer execution must succeed: stdout={} stderr={}",
@@ -875,7 +876,7 @@ fn test_self_host_lexer_scans_string_literals() {
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-        let run = Command::new(&executable).output().expect("native lexer must run");
+        let run = native_exec::run_executable(&executable).expect("native lexer must run");
         assert!(
             run.status.success(),
             "native lexer execution must succeed: stdout={} stderr={}",
@@ -973,7 +974,7 @@ fn test_self_host_lexer_scans_char_literals() {
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-        let run = Command::new(&executable).output().expect("native lexer must run");
+        let run = native_exec::run_executable(&executable).expect("native lexer must run");
         assert!(
             run.status.success(),
             "native lexer execution must succeed: stdout={} stderr={}",
@@ -1071,7 +1072,7 @@ fn test_self_host_lexer_scans_float_literals() {
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-        let run = Command::new(&executable).output().expect("native lexer must run");
+        let run = native_exec::run_executable(&executable).expect("native lexer must run");
         assert!(
             run.status.success(),
             "native lexer execution must succeed: stdout={} stderr={}",
@@ -1282,7 +1283,7 @@ fn test_self_host_lexer_classifies_all_keywords() {
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-        let run = Command::new(&executable).output().expect("linked native lexer must run");
+        let run = native_exec::run_executable(&executable).expect("linked native lexer must run");
         assert!(
             run.status.success(),
             "native lexer execution must succeed: stdout={} stderr={}",
@@ -1452,7 +1453,7 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
     let native_lexer = native_exec::link_executable(&native_lexer_obj, &native_lexer)
         .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
     let native_lexer_run =
-        Command::new(&native_lexer).output().expect("linked native lexer must run");
+        native_exec::run_executable(&native_lexer).expect("linked native lexer must run");
     let native_ints = extract_all_ints(&String::from_utf8_lossy(&native_lexer_run.stdout));
     assert_eq!(
         interp_ints, native_ints,
@@ -1461,7 +1462,7 @@ fn test_self_host_lexer_to_parser_chain_agrees() {
 
     // Native parser run with source-bytes override.
     let native_parse_run =
-        Command::new(&executable).output().expect("linked native parser must run");
+        native_exec::run_executable(&executable).expect("linked native parser must run");
     let native_value = extract_printed_int(&String::from_utf8_lossy(&native_parse_run.stdout));
 
     assert_eq!(
@@ -1530,7 +1531,7 @@ fn test_self_host_lexer_to_parser_chain_with_string_char_and_float_literals_agre
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native lexer link failed: {error}"));
-        let run = Command::new(&executable).output().expect("native lexer must run");
+        let run = native_exec::run_executable(&executable).expect("native lexer must run");
         assert!(
             run.status.success(),
             "native lexer execution must succeed: stdout={} stderr={}",
@@ -1624,7 +1625,8 @@ fn test_self_host_lexer_to_parser_chain_with_string_char_and_float_literals_agre
             );
             let executable = native_exec::link_executable(&object, &executable)
                 .unwrap_or_else(|error| panic!("native parser link failed: {error}"));
-            let run = Command::new(&executable).output().expect("linked native parser must run");
+            let run =
+                native_exec::run_executable(&executable).expect("linked native parser must run");
             extract_printed_int(&String::from_utf8_lossy(&run.stdout))
         }
     };
@@ -1741,7 +1743,8 @@ fn test_input_i64_reads_little_endian_word_from_source_bytes() {
     );
     let executable = native_exec::link_executable(&object, &executable)
         .unwrap_or_else(|error| panic!("native input_i64 link failed: {error}"));
-    let native_run = Command::new(&executable).output().expect("linked native input_i64 must run");
+    let native_run =
+        native_exec::run_executable(&executable).expect("linked native input_i64 must run");
     let native_ints: Vec<i64> = extract_all_ints(&String::from_utf8_lossy(&native_run.stdout));
     assert_eq!(
         native_ints,
@@ -1828,7 +1831,7 @@ fn test_input_i64_source_bytes_exit_code() {
     let executable = native_exec::link_executable(&object, &executable)
         .unwrap_or_else(|error| panic!("native input_i64_exit link failed: {error}"));
     let native_run =
-        Command::new(&executable).output().expect("linked native input_i64_exit must run");
+        native_exec::run_executable(&executable).expect("linked native input_i64_exit must run");
     let native_exit = native_run.status.code().expect("native exit code");
 
     assert_eq!(
@@ -1924,8 +1927,8 @@ fn test_print_int_exact(label: &str, value: i64, expected: &str) {
     );
     let executable = native_exec::link_executable(&object, &executable)
         .unwrap_or_else(|error| panic!("native print_int({label}) link failed: {error}"));
-    let native_run =
-        Command::new(&executable).output().expect("linked native print_int({label}) must run");
+    let native_run = native_exec::run_executable(&executable)
+        .expect("linked native print_int({label}) must run");
     assert_eq!(
         native_run.status.code(),
         Some(0),
@@ -1995,8 +1998,8 @@ fn test_print_int_expr(label: &str, expr: &str, expected: &str) {
     );
     let executable = native_exec::link_executable(&object, &executable)
         .unwrap_or_else(|error| panic!("native print_int({label}) link failed: {error}"));
-    let native_run =
-        Command::new(&executable).output().expect("linked native print_int({label}) must run");
+    let native_run = native_exec::run_executable(&executable)
+        .expect("linked native print_int({label}) must run");
     assert_eq!(
         native_run.status.code(),
         Some(0),
@@ -2097,7 +2100,8 @@ fn test_self_host_names_to_chain_seed_chain_agrees() {
         );
         let executable = native_exec::link_executable(&object, &executable)
             .unwrap_or_else(|error| panic!("native chain_seed link failed: {error}"));
-        let run = Command::new(&executable).output().expect("linked native chain_seed must run");
+        let run =
+            native_exec::run_executable(&executable).expect("linked native chain_seed must run");
         assert!(
             run.status.success(),
             "native chain_seed execution must succeed: stdout={} stderr={}",
