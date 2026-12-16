@@ -4,6 +4,15 @@ All notable project changes are documented here. Entries describe repository sta
 
 ## [Unreleased]
 
+### Mach-O PIC and Apple ARM64 native output
+- Changed Mach-O PIC data binding on arm64 to combine exported data-symbol linkage with arm64-only PIC, and replaced the variadic `printf` call in `print_int` with generated signed-decimal conversion plus fixed-argument `putchar` calls. Added exact `print_int` output assertions for the interpreter and native backends plus a native exit-code check, and isolated language-server temporary directories by process ID so concurrent test binaries cannot remove one another's fixtures. (PR #49; commits `7be8e18`, `b19cb5d`, `e18df27`.)
+
+### Dependency automation
+- Removed the Dependabot directory entry for `tests/fuzz`, which could not resolve in Dependabot's isolated checkout: the fuzz crate is a separate Cargo workspace whose path dependencies point to root-workspace crates that inherit `lints.workspace = true`. The residual `libfuzzer-sys` monitoring gap is recorded in `.github/dependabot.yml` rather than hidden. (PR #50; commit `0c5d0ca`, merged as `c253129`.)
+
+### Native link and launch reliability
+- Routed native links through a shared helper that resolves the executable path produced by the Windows linker and materializes a fresh copy for execution, so the linker's own output file is no longer executed. Isolated the `omni-build` tests that mutate `OMNI_DRIVER_BIN` behind a shared lock with panic-safe restoration. The discrepancy record now states the observed Linux failure without asserting an unverified cause; the residual Linux `ETXTBSY` defect under parallel execution remains open in `TASK-8`. (PR #58; commits `7d8d2a4`, `92b5def`, `a843b71`, `dc067c7`, `7b124d5`, merged as `8758437`.)
+
 ### Documentation and project governance
 - Added a curated project requirements index, an extensive reconstructed owner-requirements baseline and a source/authority reconciliation record. Preserved the October 2026 conversation-integrated compendium in a clearly non-normative archive; no Edition 1 grammar, semantic rule, specification digest, product version or implementation status was changed.
 - Reconciled the public README with the live 23 November main HEAD and CI evidence, including the outstanding macOS indirect-call text-relocation failure.
