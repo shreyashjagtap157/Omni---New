@@ -16,10 +16,19 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    timeout-minutes: 90
 
     steps:
     - uses: actions/checkout@v4
+    - name: Install pinned Rust toolchain
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.95.0
+        targets: x86_64-unknown-linux-gnu,riscv64gc-unknown-none-elf
+        components: rustfmt,clippy,rust-src,llvm-tools-preview
+    - name: Assert pinned toolchain
+      run: ./ci/assert-toolchain.sh
     - name: Build
-      run: cargo build --verbose
+      run: cargo build --verbose --workspace --locked
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --verbose --workspace --locked
