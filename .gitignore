@@ -126,6 +126,10 @@ main_l.txt
 /.delta/
 /.kilo/
 
+# Python bytecode caches produced by the CI validator tests
+__pycache__/
+*.pyc
+
 
 
 
