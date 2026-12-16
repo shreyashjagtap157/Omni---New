@@ -228,6 +228,39 @@ fn main() {
 mod tests {
     use super::*;
     use std::process::Command;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    /// `OMNI_DRIVER_BIN` is process-global state, and the test harness runs
+    /// the tests of a binary in parallel threads. Tests that read or write
+    /// that variable must hold this lock, otherwise one test can observe the
+    /// other test's value and fail for reasons unrelated to its own subject.
+    fn env_lock() -> MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Sets `OMNI_DRIVER_BIN` and restores its previous value on drop, so a
+    /// panicking test cannot leave the override behind for its siblings.
+    struct DriverBinOverride {
+        previous: Option<String>,
+    }
+
+    impl DriverBinOverride {
+        fn set(value: &str) -> Self {
+            let previous = env::var("OMNI_DRIVER_BIN").ok();
+            env::set_var("OMNI_DRIVER_BIN", value);
+            Self { previous }
+        }
+    }
+
+    impl Drop for DriverBinOverride {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => env::set_var("OMNI_DRIVER_BIN", value),
+                None => env::remove_var("OMNI_DRIVER_BIN"),
+            }
+        }
+    }
 
     fn write_source(dir: &Path, name: &str, contents: &str) -> PathBuf {
         let path = dir.join(name);
@@ -237,10 +270,11 @@ mod tests {
 
     #[test]
     fn build_arithmetic_end_to_end_runs_and_returns_result() {
+        let _guard = env_lock();
         // Point the orchestrator at the freshly built omni-driver binary.
-        if let Ok(driver_bin) = env::var("CARGO_BIN_EXE_omni-driver") {
-            env::set_var("OMNI_DRIVER_BIN", driver_bin);
-        }
+        let _override = env::var("CARGO_BIN_EXE_omni-driver")
+            .ok()
+            .map(|driver_bin| DriverBinOverride::set(&driver_bin));
         let temp = std::env::temp_dir().join(format!("omni-build-test-{}", std::process::id()));
         std::fs::create_dir_all(&temp).expect("mkdir");
         let _ = write_source(&temp, "arith.omni", "fn main() -> i64 { return 40 + 2; }");
@@ -285,11 +319,11 @@ mod tests {
 
     #[test]
     fn discover_driver_respects_env_override() {
+        let _guard = env_lock();
         // An explicit OMNI_DRIVER_BIN must be honored verbatim (even a nonexistent
         // path, because discovery only locates; execution failure is separate).
-        env::set_var("OMNI_DRIVER_BIN", "/custom/path/omni-driver");
+        let _override = DriverBinOverride::set("/custom/path/omni-driver");
         let discovered = discover_driver().expect("env override must resolve");
         assert_eq!(discovered, PathBuf::from("/custom/path/omni-driver"));
-        env::remove_var("OMNI_DRIVER_BIN");
     }
 }
