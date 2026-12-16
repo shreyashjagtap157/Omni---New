@@ -3,14 +3,20 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
-import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 VALIDATOR_PATH = ROOT / "ci" / "validate-inventory-strict.py"
+GENERATOR_PATH = ROOT / "ci" / "generate-inventory.py"
+MACHINE_INVENTORY_PATH = ROOT / "ci" / "inventory.json"
 SPEC = importlib.util.spec_from_file_location("omni_inventory_validator", VALIDATOR_PATH)
 assert SPEC is not None and SPEC.loader is not None
 VALIDATOR = importlib.util.module_from_spec(SPEC)
@@ -113,6 +119,49 @@ class StrictInventoryTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return temporary, path
 
+    def live_machine_data(self) -> dict:
+        return json.loads(MACHINE_INVENTORY_PATH.read_text(encoding="utf-8"))
+
+    def validate_machine_fixture(
+        self,
+        data: dict,
+        markdown_transform=None,
+    ) -> dict:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        json_path = directory / "inventory.json"
+        markdown_path = directory / "IMPLEMENTATION_INVENTORY.md"
+        json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        markdown_path.write_text(
+            "# Fixture\n\n"
+            "<!-- BEGIN GENERATED INVENTORY: DO NOT EDIT -->\n"
+            "<!-- END GENERATED INVENTORY: DO NOT EDIT -->\n",
+            encoding="utf-8",
+        )
+        generated = subprocess.run(
+            [
+                sys.executable,
+                str(GENERATOR_PATH),
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(markdown_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        if markdown_transform is not None:
+            content = markdown_path.read_text(encoding="utf-8")
+            markdown_path.write_text(markdown_transform(content), encoding="utf-8")
+        return VALIDATOR.validate_inventory(markdown_path, ROOT, json_path)
+
+    @staticmethod
+    def item(data: dict, item_id: str) -> dict:
+        return next(item for item in data["mandatory"] if item["id"] == item_id)
+
     def test_exact_26_verified_records_pass_without_source_tree_check(self) -> None:
         _, path = self.write_inventory(make_inventory())
         result = VALIDATOR.validate_inventory(path)
@@ -162,9 +211,13 @@ class StrictInventoryTests(unittest.TestCase):
     def test_live_repository_inventory_matches_current_evidence_classification(self) -> None:
         result = VALIDATOR.validate_inventory(ROOT / "IMPLEMENTATION_INVENTORY.md", ROOT)
         self.assertFalse(result["all_verified"])
+        self.assertTrue(result["passed"], VALIDATOR.render_report(result))
         self.assertEqual(result["mandatory_total"], 26)
-        self.assertEqual(result["verified_count"], 22)
-        self.assertEqual(result["partial_ids"], ["COMP-020", "COMP-021"])
+        self.assertEqual(result["verified_count"], 14)
+        self.assertEqual(result["partial_ids"], [
+            "COMP-001", "COMP-002", "COMP-003", "COMP-004", "COMP-012",
+            "COMP-013", "COMP-015", "COMP-016", "COMP-020", "COMP-021",
+        ])
         self.assertEqual(result["accepted_ids"], ["ADR-0002"])
         self.assertEqual(result["blocked_ids"], ["INST-002"])
         self.assertFalse(any("source evidence is not substantiated" in error for error in result["errors"]))
@@ -184,6 +237,170 @@ class StrictInventoryTests(unittest.TestCase):
             result = VALIDATOR.validate_inventory(inventory, root)
             self.assertFalse(result["all_verified"])
             self.assertTrue(any("COMP-019 source evidence" in error for error in result["errors"]))
+
+    def test_valid_machine_inventory_passes_all_authority_checks(self) -> None:
+        result = VALIDATOR.validate_inventory(ROOT / "IMPLEMENTATION_INVENTORY.md", ROOT, MACHINE_INVENTORY_PATH)
+        self.assertTrue(result["passed"], VALIDATOR.render_report(result))
+        self.assertEqual(result["verified_count"], 14)
+        self.assertEqual(len(result["partial_ids"]), 10)
+        self.assertEqual(result["accepted_ids"], ["ADR-0002"])
+        self.assertEqual(result["blocked_ids"], ["INST-002"])
+
+        incomplete = self.live_machine_data()
+        self.item(incomplete, "COMP-001")["summary"] = "Inventory is complete."
+        broken = self.validate_machine_fixture(incomplete)
+        self.assertFalse(broken["passed"])
+        self.assertTrue(any(
+            "COMP-001" in error and "Partial summary must name" in error
+            for error in broken["errors"]
+        ))
+
+    def test_missing_source_path_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["evidence"]["source"] = ["ci/does-not-exist.ps1"]
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "source path does not exist" in error for error in result["errors"]))
+
+    def test_missing_named_test_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["evidence"]["test"] = ["definitely_missing_test_name"]
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "named test is not present" in error for error in result["errors"]))
+
+    def test_empty_command_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["evidence"]["command"] = ""
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "command" in error for error in result["errors"]))
+
+    def test_malformed_commit_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["evidence"]["commit"] = "not-a-sha"
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "40 lowercase hexadecimal" in error for error in result["errors"]))
+
+    def test_nonexistent_commit_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["evidence"]["commit"] = "0" * 40
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "absent from both the checkout and GitHub API" in error for error in result["errors"]))
+
+    def test_stale_total_fails_with_item_ids(self) -> None:
+        data = self.live_machine_data()
+        result = self.validate_machine_fixture(
+            data,
+            lambda content: content.replace("| Verified | 14 |", "| Verified | 13 |", 1),
+        )
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "count" in error for error in result["errors"]))
+
+    def test_unknown_id_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        unknown = copy.deepcopy(self.item(data, "COMP-005"))
+        unknown["id"] = "COMP-099"
+        data["mandatory"].append(unknown)
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-099" in error and "unknown mandatory inventory ID" in error for error in result["errors"]))
+
+    def test_invalid_status_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["status"] = "Proven"
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "invalid status" in error for error in result["errors"]))
+
+    def test_missing_exclusion_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        data["excluded"] = [item for item in data["excluded"] if item["id"] != "COMP-017"]
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-017" in error and "missing exclusion" in error for error in result["errors"]))
+
+    def test_drifted_generated_file_fails_with_item_ids(self) -> None:
+        data = self.live_machine_data()
+        result = self.validate_machine_fixture(
+            data,
+            lambda content: content.replace("The pinned Rust 1.95.0 toolchain", "The pinned Rust 1.95.0 toolcha", 1),
+        )
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "generated Markdown drifted" in error for error in result["errors"]))
+
+    def test_verified_item_with_empty_result_fails_with_item_id(self) -> None:
+        data = self.live_machine_data()
+        self.item(data, "COMP-005")["evidence"]["result"] = ""
+        result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("COMP-005" in error and "result" in error for error in result["errors"]))
+
+    @staticmethod
+    def matching_run_status(repository_root: Path, run_id: str) -> tuple[str, str]:
+        heads = {
+            "48831787329": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+            "49494706383": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        }
+        return "present", heads[run_id]
+
+    def test_commit_absent_locally_but_confirmed_by_api_is_accepted(self) -> None:
+        data = self.live_machine_data()
+        with (
+            mock.patch.object(VALIDATOR, "_commit_in_local_object_db", return_value=False),
+            mock.patch.object(VALIDATOR, "_api_commit_status", return_value="present"),
+            mock.patch.object(
+                VALIDATOR,
+                "_api_ci_run_status",
+                side_effect=self.matching_run_status,
+            ),
+        ):
+            result = self.validate_machine_fixture(data)
+        self.assertTrue(result["passed"], VALIDATOR.render_report(result))
+
+    def test_commit_unverifiable_by_checkout_or_api_is_rejected_with_remedy(self) -> None:
+        data = self.live_machine_data()
+        with (
+            mock.patch.object(VALIDATOR, "_commit_in_local_object_db", return_value=False),
+            mock.patch.object(VALIDATOR, "_api_commit_status", return_value="unverifiable"),
+            mock.patch.object(
+                VALIDATOR,
+                "_api_ci_run_status",
+                side_effect=self.matching_run_status,
+            ),
+        ):
+            result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any(
+            "COMP-005" in error
+            and "could not be verified" in error
+            and "full-history checkout" in error
+            and "GH_TOKEN" in error
+            for error in result["errors"]
+        ))
+
+    def test_ci_run_for_different_commit_is_rejected(self) -> None:
+        data = self.live_machine_data()
+
+        def mismatched_run_status(repository_root: Path, run_id: str) -> tuple[str, str]:
+            if run_id == "48831787329":
+                return "present", "f" * 40
+            return self.matching_run_status(repository_root, run_id)
+
+        with mock.patch.object(
+            VALIDATOR,
+            "_api_ci_run_status",
+            side_effect=mismatched_run_status,
+        ):
+            result = self.validate_machine_fixture(data)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any(
+            "COMP-005" in error
+            and "evidence.ci_run 48831787329 is for commit" in error
+            for error in result["errors"]
+        ))
 
 
 if __name__ == "__main__":

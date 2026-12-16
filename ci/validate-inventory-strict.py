@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Fail-closed validator for Omni's fixed 26-item first-stage inventory.
 
-This checks the inventory's exact requirement IDs, status/detail tables, summary
-counts, and selected source-backed claims. It does not grant formal approval,
-production Authenticode trust, or release qualification.
+The Markdown remains structurally checked, while ci/inventory.json is the authority
+for requirement IDs, statuses, totals, and evidence bindings.  This validator does
+not grant formal approval, production Authenticode trust, or release qualification.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -26,7 +28,27 @@ EXPECTED_GATE_IDS = {
 }
 EXCLUDED_IDS = {"COMP-017", "COMP-018"}
 EXPECTED_TOTAL = 26
-VALID_STATUSES = {"Verified", "Partial", "Accepted", "Blocked"}
+VALID_STATUSES = {
+    "Verified",
+    "Partial",
+    "Accepted",
+    "Blocked",
+    "Approved-for-Deferral",
+}
+VALID_SCOPE_CLASSES = {
+    "Required-for-release",
+    "Required-for-architecture",
+    "Optional",
+    "Out-of-scope",
+}
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+RUN_RE = re.compile(r"^[1-9][0-9]*$")
+EXCLUSION_STATUS = {
+    "COMP-017": "N/A (duplicate of COMP-011; not a separate mandatory requirement)",
+    "COMP-018": "N/A (identifier does not exist)",
+}
+COMMIT_CACHE: dict[tuple[str, str], str] = {}
+CI_RUN_CACHE: dict[tuple[str, str], tuple[str, str | None]] = {}
 
 
 def _table_cells(line: str) -> list[str]:
@@ -82,7 +104,7 @@ def parse_summary(content: str) -> tuple[dict[str, int], str, list[str]]:
             continue
         label = cells[0].replace("*", "").strip()
         value = cells[1].replace("*", "").strip()
-        if label in {"Verified", "Partial", "Accepted", "Blocked", "Total"}:
+        if label in {"Verified", "Partial", "Accepted", "Blocked", "Approved-for-Deferral", "Total"}:
             try:
                 counts[label] = int(value)
             except ValueError:
@@ -157,7 +179,372 @@ def source_evidence_errors(repository_root: Path) -> list[str]:
     return errors
 
 
-def validate_inventory(inventory_path: Path, repository_root: Path | None = None) -> dict[str, Any]:
+def _run_git(repository_root: Path, arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(repository_root), *arguments],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def _commit_in_local_object_db(repository_root: Path, commit: str) -> bool:
+    result = _run_git(repository_root, ["cat-file", "-e", f"{commit}^{{commit}}"])
+    return result.returncode == 0
+
+
+def _repository_slug(repository_root: Path) -> str | None:
+    result = _run_git(repository_root, ["remote", "get-url", "origin"])
+    if result.returncode != 0:
+        return None
+    remote = result.stdout.strip()
+    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", remote)
+    if not match:
+        return None
+    return f"{match.group(1)}/{match.group(2)}"
+
+
+def _api_is_available() -> bool:
+    return bool(
+        os.environ.get("GH_TOKEN", "").strip()
+        or os.environ.get("GITHUB_TOKEN", "").strip()
+    )
+
+
+def _gh_api_json(repository_root: Path, endpoint: str) -> tuple[str, str]:
+    slug = _repository_slug(repository_root)
+    if slug is None or not _api_is_available():
+        return "unverifiable", "GitHub repository slug is unavailable or GH_TOKEN is not set"
+    try:
+        result = subprocess.run(
+            ["gh", "api", f"repos/{slug}/{endpoint}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "unverifiable", str(error)
+    if result.returncode == 0:
+        return "present", result.stdout.strip()
+    detail = (result.stderr or result.stdout).strip()
+    if (
+        re.search(r"\bHTTP\s+404\b|\bNot Found\b", detail, re.IGNORECASE)
+        or (
+            re.search(r"\bHTTP\s+422\b", detail, re.IGNORECASE)
+            and "no commit found" in detail.lower()
+        )
+    ):
+        return "absent", detail or "GitHub API confirmed the object does not exist"
+    return "unverifiable", detail or "GitHub API request failed"
+
+
+def _api_commit_status(repository_root: Path, commit: str) -> str:
+    cache_key = (str(repository_root), commit)
+    if cache_key not in COMMIT_CACHE:
+        status, _ = _gh_api_json(repository_root, f"commits/{commit}")
+        COMMIT_CACHE[cache_key] = status
+    return COMMIT_CACHE[cache_key]
+
+
+def _resolve_commit(repository_root: Path, commit: str) -> str:
+    if _commit_in_local_object_db(repository_root, commit):
+        return "present"
+    return _api_commit_status(repository_root, commit)
+
+
+def _api_ci_run_status(repository_root: Path, run_id: str) -> tuple[str, str | None]:
+    cache_key = (str(repository_root), run_id)
+    if cache_key not in CI_RUN_CACHE:
+        status, payload = _gh_api_json(repository_root, f"actions/runs/{run_id}")
+        head_sha: str | None = None
+        if status == "present":
+            try:
+                candidate = str(json.loads(payload)["head_sha"]).lower()
+                if SHA_RE.fullmatch(candidate):
+                    head_sha = candidate
+            except (json.JSONDecodeError, KeyError, TypeError):
+                status = "unverifiable"
+        CI_RUN_CACHE[cache_key] = (status, head_sha)
+    return CI_RUN_CACHE[cache_key]
+
+
+def _machine_inventory_errors(
+    data: Any,
+    repository_root: Path,
+    markdown_records: dict[str, str],
+    markdown_counts: dict[str, int],
+    markdown_verified_listing: str,
+) -> tuple[list[str], dict[str, str]]:
+    errors: list[str] = []
+    machine_statuses: dict[str, str] = {}
+    if not isinstance(data, dict):
+        return ["ALL mandatory items: ci/inventory.json must contain a JSON object."], machine_statuses
+    if data.get("schema_version") != 1:
+        errors.append("ALL mandatory items: ci/inventory.json schema_version must equal 1.")
+
+    snapshot_commit = data.get("verified_at_commit")
+    if not isinstance(snapshot_commit, str) or not SHA_RE.fullmatch(snapshot_commit):
+        errors.append(
+            "ALL mandatory items: ci/inventory.json verified_at_commit must be 40 lowercase hexadecimal characters."
+        )
+    else:
+        snapshot_status = _resolve_commit(repository_root, snapshot_commit)
+        if snapshot_status == "absent":
+            errors.append(
+                f"ALL mandatory items: verified_at_commit {snapshot_commit} is absent from both "
+                "the checkout and GitHub API (does not exist)."
+            )
+        elif snapshot_status == "unverifiable":
+            errors.append(
+                f"ALL mandatory items: verified_at_commit {snapshot_commit} could not be verified: "
+                "it is absent from the checkout and the GitHub API was unavailable or unauthenticated. "
+                "Use a full-history checkout or authenticated gh with GH_TOKEN."
+            )
+
+    mandatory = data.get("mandatory")
+    if not isinstance(mandatory, list):
+        return errors + ["ALL mandatory items: ci/inventory.json mandatory must be a list."], machine_statuses
+
+    ids = [item.get("id") for item in mandatory if isinstance(item, dict)]
+    duplicates = sorted(item_id for item_id, count in Counter(ids).items() if count > 0 and count > 1)
+    if duplicates:
+        errors.append(f"ALL mandatory items: duplicate inventory IDs {duplicates}.")
+    unknown = sorted(item_id for item_id in ids if item_id not in EXPECTED_GATE_IDS)
+    for item_id in unknown:
+        errors.append(f"{item_id}: unknown mandatory inventory ID.")
+    missing = sorted(EXPECTED_GATE_IDS - set(ids))
+    for item_id in missing:
+        errors.append(f"{item_id}: missing mandatory inventory record.")
+    if len(mandatory) != EXPECTED_TOTAL:
+        errors.append(
+            f"ALL mandatory items: ci/inventory.json mandatory count is {len(mandatory)}; expected {EXPECTED_TOTAL}."
+        )
+
+    excluded = data.get("excluded")
+    if not isinstance(excluded, list):
+        errors.append("ALL mandatory items: ci/inventory.json excluded must be a list.")
+        excluded = []
+    excluded_ids = [item.get("id") for item in excluded if isinstance(item, dict)]
+    for item_id in sorted(EXCLUDED_IDS - set(excluded_ids)):
+        errors.append(f"{item_id}: missing exclusion record.")
+    for item_id in sorted(set(excluded_ids) - EXCLUDED_IDS):
+        errors.append(f"{item_id}: unknown exclusion ID.")
+    for item in excluded:
+        if not isinstance(item, dict):
+            errors.append(f"{item.get('id', 'unknown exclusion')}: exclusion record must be an object.")
+            continue
+        item_id = item.get("id")
+        reason = item.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append(f"{item_id}: exclusion reason must be non-empty.")
+
+    for item in mandatory:
+        if not isinstance(item, dict):
+            errors.append("ALL mandatory items: every mandatory record must be an object.")
+            continue
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or item_id not in EXPECTED_GATE_IDS:
+            continue
+        status = item.get("status")
+        scope_class = item.get("scope_class")
+        summary = item.get("summary")
+        acceptance = item.get("acceptance")
+        evidence = item.get("evidence")
+        if status not in VALID_STATUSES:
+            errors.append(f"{item_id}: invalid status {status!r}.")
+        else:
+            machine_statuses[item_id] = status
+        if scope_class not in VALID_SCOPE_CLASSES:
+            errors.append(f"{item_id}: invalid scope_class {scope_class!r}.")
+        if not isinstance(summary, str) or not summary.strip():
+            errors.append(f"{item_id}: summary must state the delivered state or exact missing evidence.")
+        if not isinstance(acceptance, str) or not acceptance.strip():
+            errors.append(f"{item_id}: acceptance criterion must be non-empty.")
+        if status == "Partial" and isinstance(summary, str) and not re.search(
+            r"\b(?:missing|no|not|requires?|required|pending|absent|without|lacks?)\b",
+            summary,
+            re.IGNORECASE,
+        ):
+            errors.append(
+                f"{item_id}: Partial summary must name the missing evidence or exact unresolved condition."
+            )
+        if status == "Approved-for-Deferral" and scope_class not in {"Optional", "Out-of-scope"}:
+            errors.append(
+                f"{item_id}: Approved-for-Deferral is allowed only for Optional or Out-of-scope scope."
+            )
+        if status == "Blocked" and isinstance(summary, str):
+            if not re.search(r"\b(?:requires?|required|missing|owner|pending|absent)\b", summary, re.IGNORECASE):
+                errors.append(f"{item_id}: Blocked summary must name the missing external resource or input.")
+        if not isinstance(evidence, dict):
+            errors.append(f"{item_id}: evidence must be an object.")
+            continue
+        for field in ("source", "test"):
+            value = evidence.get(field)
+            if not isinstance(value, list) or any(not isinstance(entry, str) for entry in value):
+                errors.append(f"{item_id}: evidence.{field} must be a list of strings.")
+        for field in ("command", "result", "commit"):
+            if not isinstance(evidence.get(field), str):
+                errors.append(f"{item_id}: evidence.{field} must be a string.")
+        if evidence.get("ci_run") is not None and not isinstance(evidence.get("ci_run"), (str, int)):
+            errors.append(f"{item_id}: evidence.ci_run must be a run identifier or null.")
+        if status != "Verified":
+            continue
+
+        source_paths = evidence.get("source", [])
+        test_names = evidence.get("test", [])
+        if not isinstance(source_paths, list) or not source_paths:
+            errors.append(f"{item_id}: Verified evidence must cite at least one existing source path.")
+        source_texts: list[str] = []
+        for relative in source_paths if isinstance(source_paths, list) else []:
+            if not isinstance(relative, str) or not relative.strip():
+                errors.append(f"{item_id}: Verified source path must be non-empty.")
+                continue
+            path = repository_root / relative
+            if not path.is_file():
+                errors.append(f"{item_id}: source path does not exist: {relative}.")
+                continue
+            try:
+                source_texts.append(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                errors.append(f"{item_id}: source path is not readable UTF-8 text: {relative}.")
+        if not isinstance(test_names, list) or not test_names:
+            errors.append(f"{item_id}: Verified evidence must name at least one test.")
+        for test_name in test_names if isinstance(test_names, list) else []:
+            if not isinstance(test_name, str) or not test_name.strip():
+                errors.append(f"{item_id}: named test must be non-empty.")
+                continue
+            if not any(test_name in text for text in source_texts):
+                errors.append(f"{item_id}: named test is not present in any cited source file: {test_name}.")
+        if not isinstance(evidence.get("command"), str) or not evidence["command"].strip():
+            errors.append(f"{item_id}: Verified evidence.command must be an exact non-empty command.")
+        result = evidence.get("result")
+        if not isinstance(result, str) or not result.strip():
+            errors.append(f"{item_id}: Verified evidence.result must state the observed result.")
+        commit = evidence.get("commit")
+        if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
+            errors.append(f"{item_id}: Verified evidence.commit must be 40 lowercase hexadecimal characters.")
+        else:
+            commit_status = _resolve_commit(repository_root, commit)
+            if commit_status == "absent":
+                errors.append(
+                    f"{item_id}: evidence commit is absent from both the checkout and GitHub API "
+                    f"(does not exist): {commit}."
+                )
+            elif commit_status == "unverifiable":
+                errors.append(
+                    f"{item_id}: evidence commit could not be verified: it is absent from the checkout "
+                    "and the GitHub API was unavailable or unauthenticated. Use a full-history checkout "
+                    f"or authenticated gh with GH_TOKEN: {commit}."
+                )
+        run_id = evidence.get("ci_run")
+        if run_id is None:
+            if not isinstance(result, str) or not re.search(r"exit(?:\s+code)?\s+0", result, re.IGNORECASE):
+                errors.append(
+                    f"{item_id}: evidence.ci_run is null, so evidence.result must state the locally observed exit 0 status."
+                )
+        else:
+            run_text = str(run_id)
+            if not RUN_RE.fullmatch(run_text):
+                errors.append(f"{item_id}: evidence.ci_run must be a real positive run identifier or null.")
+            else:
+                run_status, run_head = _api_ci_run_status(repository_root, run_text)
+                if run_status == "absent":
+                    errors.append(
+                        f"{item_id}: evidence.ci_run {run_text} does not exist "
+                        "(GitHub API returned HTTP 404)."
+                    )
+                elif run_status == "unverifiable" or run_head is None:
+                    errors.append(
+                        f"{item_id}: evidence.ci_run {run_text} could not be verified because the "
+                        "GitHub API was unavailable or unauthenticated. Use authenticated gh with GH_TOKEN."
+                    )
+                elif isinstance(commit, str) and SHA_RE.fullmatch(commit) and run_head != commit:
+                    errors.append(
+                        f"{item_id}: evidence.ci_run {run_text} is for commit {run_head}, not evidence commit {commit}."
+                    )
+
+    for item_id in sorted(EXPECTED_GATE_IDS):
+        machine_status = machine_statuses.get(item_id)
+        markdown_status = markdown_records.get(item_id)
+        if machine_status is not None and markdown_status != machine_status:
+            errors.append(
+                f"{item_id}: Markdown status {markdown_status!r} disagrees with machine status {machine_status!r}."
+            )
+
+    machine_counts = Counter(machine_statuses.values())
+    for status in ("Verified", "Partial", "Accepted", "Blocked", "Approved-for-Deferral"):
+        actual = machine_counts.get(status, 0)
+        stated = markdown_counts.get(status)
+        if stated != actual:
+            affected = sorted(
+                item_id for item_id, item_status in machine_statuses.items() if item_status == status
+            )
+            errors.append(
+                f"ALL mandatory items ({', '.join(affected) if affected else status}): "
+                f"Markdown {status} count {stated!r} does not equal machine count {actual}."
+            )
+    if markdown_counts.get("Total") != EXPECTED_TOTAL:
+        errors.append(
+            f"ALL mandatory items ({', '.join(sorted(EXPECTED_GATE_IDS))}): "
+            f"Markdown Total {markdown_counts.get('Total')!r} must equal {EXPECTED_TOTAL}."
+        )
+
+    machine_verified = {
+        item_id for item_id, status in machine_statuses.items() if status == "Verified"
+    }
+    listed_verified, listing_errors = expand_identifier_listing(markdown_verified_listing)
+    errors.extend(listing_errors)
+    if listed_verified != machine_verified:
+        errors.append(
+            "ALL mandatory items ("
+            + ", ".join(sorted(machine_verified))
+            + "): Verified summary IDs disagree with ci/inventory.json; "
+            f"missing={sorted(machine_verified - listed_verified)}, "
+            f"extra={sorted(listed_verified - machine_verified)}."
+        )
+    return errors, machine_statuses
+
+
+def _generated_markdown_errors(
+    repository_root: Path,
+    inventory_path: Path,
+    machine_inventory_path: Path,
+    affected_ids: list[str],
+) -> list[str]:
+    generator = repository_root / "ci" / "generate-inventory.py"
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(generator),
+                "--json",
+                str(machine_inventory_path),
+                "--markdown",
+                str(inventory_path),
+                "--check",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return [
+            f"ALL mandatory items ({', '.join(affected_ids)}): generated Markdown check could not run: {error}."
+        ]
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or "generator returned a non-zero exit status"
+        return [f"ALL mandatory items ({', '.join(affected_ids)}): generated Markdown drifted: {detail}"]
+    return []
+
+
+def validate_inventory(
+    inventory_path: Path,
+    repository_root: Path | None = None,
+    machine_inventory_path: Path | None = None,
+) -> dict[str, Any]:
     content = inventory_path.read_text(encoding="utf-8")
     records, errors = parse_status_records(content)
     summary_counts, verified_listing, summary_errors = parse_summary(content)
@@ -177,19 +564,21 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
         if status not in VALID_STATUSES:
             errors.append(f"{item_id} has unsupported or missing status {status!r}.")
 
-    exclusion_status = {
-        "COMP-017": "N/A (duplicate of COMP-011; not a separate mandatory requirement)",
-        "COMP-018": "N/A (identifier does not exist)",
-    }
-    for item_id, expected_status in exclusion_status.items():
+    for item_id, expected_status in EXCLUSION_STATUS.items():
         if records.get(item_id) != expected_status:
             errors.append(f"{item_id} must have exclusion status {expected_status!r}.")
 
     actual_counts = Counter(records.get(item_id) for item_id in EXPECTED_GATE_IDS)
-    for label in ("Verified", "Partial", "Accepted", "Blocked"):
+    for label in ("Verified", "Partial", "Accepted", "Blocked", "Approved-for-Deferral"):
         actual = actual_counts.get(label, 0)
-        if summary_counts.get(label) != actual:
-            errors.append(f"Summary {label} count is {summary_counts.get(label)!r}; records contain {actual}.")
+        if summary_counts.get(label, 0) != actual:
+            affected = sorted(
+                item_id for item_id in EXPECTED_GATE_IDS if records.get(item_id) == label
+            )
+            errors.append(
+                f"ALL mandatory items ({', '.join(affected) if affected else label}): "
+                f"Summary {label} count is {summary_counts.get(label)!r}; records contain {actual}."
+            )
     if summary_counts.get("Total") != EXPECTED_TOTAL:
         errors.append(f"Summary Total must equal {EXPECTED_TOTAL}; got {summary_counts.get('Total')!r}.")
 
@@ -200,7 +589,9 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
     }
     if listed_verified != actual_verified:
         errors.append(
-            "Verified summary IDs disagree with status records: "
+            "ALL mandatory items ("
+            + ", ".join(sorted(actual_verified))
+            + "): Verified summary IDs disagree with status records; "
             f"missing={sorted(actual_verified - listed_verified)}, "
             f"extra={sorted(listed_verified - actual_verified)}."
         )
@@ -210,9 +601,14 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
         ("Partial", "## Partial Items"),
         ("Accepted", "## Accepted Items"),
         ("Blocked", "## Blocked Items"),
+        ("Approved-for-Deferral", "## Approved-for-Deferral Items"),
         ("N/A", "## Excluded Identifiers"),
     )
     for status, heading in detail_sections:
+        if status == "Approved-for-Deferral" and not any(
+            actual == status for actual in records.values()
+        ) and heading not in content:
+            continue
         detail_ids, detail_errors = parse_detail_ids(content, heading)
         errors.extend(detail_errors)
         expected_ids = {
@@ -229,6 +625,41 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
     if repository_root is not None:
         errors.extend(source_evidence_errors(repository_root))
 
+    machine_statuses: dict[str, str] = {}
+    if repository_root is not None:
+        resolved_machine_path = machine_inventory_path or repository_root / "ci" / "inventory.json"
+        try:
+            machine_data = json.loads(resolved_machine_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            errors.append(
+                "ALL mandatory items: machine-readable inventory is missing: "
+                f"{resolved_machine_path}."
+            )
+            machine_data = None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            errors.append(
+                "ALL mandatory items: machine-readable inventory cannot be parsed: "
+                f"{resolved_machine_path}: {error}."
+            )
+            machine_data = None
+        if machine_data is not None:
+            machine_errors, machine_statuses = _machine_inventory_errors(
+                machine_data,
+                repository_root,
+                records,
+                summary_counts,
+                verified_listing,
+            )
+            errors.extend(machine_errors)
+            errors.extend(
+                _generated_markdown_errors(
+                    repository_root,
+                    inventory_path,
+                    resolved_machine_path,
+                    sorted(EXPECTED_GATE_IDS),
+                )
+            )
+
     verified_ids = sorted(actual_verified)
     accepted_ids = sorted(i for i in EXPECTED_GATE_IDS if records.get(i) == "Accepted")
     blocked_ids = sorted(i for i in EXPECTED_GATE_IDS if records.get(i) == "Blocked")
@@ -242,6 +673,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
         and present_records == expected_records
     )
     return {
+        "passed": not errors,
         "all_verified": all_verified,
         "mandatory_total": EXPECTED_TOTAL,
         "verified_count": len(verified_ids),
@@ -249,6 +681,7 @@ def validate_inventory(inventory_path: Path, repository_root: Path | None = None
         "accepted_ids": accepted_ids,
         "blocked_ids": blocked_ids,
         "partial_ids": partial_ids,
+        "machine_statuses": machine_statuses,
         "excluded_ids": sorted(EXCLUDED_IDS),
         "errors": errors,
     }
@@ -265,16 +698,20 @@ def render_report(result: dict[str, Any]) -> str:
         f"Excluded (not counted): {result['excluded_ids']}",
         "",
     ]
-    if result["all_verified"]:
-        lines.extend([
-            "RESULT: INVENTORY PASS — all 26 mandatory records are Verified.",
-            "This is not formal owner approval or production signing qualification.",
-        ])
+    if result["passed"]:
+        if result["all_verified"]:
+            lines.extend([
+                "RESULT: PASS — all 26 mandatory records are Verified.",
+                "This is not formal owner approval or production signing qualification.",
+            ])
+        else:
+            lines.extend([
+                "RESULT: PASS — inventory records and evidence bindings are internally valid.",
+                "GATE READINESS: NOT MET — one or more mandatory records remain Partial, Accepted, or Blocked.",
+            ])
     else:
         lines.append("RESULT: FAIL — inventory and/or source-backed evidence is incomplete.")
         lines.extend(f"- {error}" for error in result["errors"])
-        if not result["errors"]:
-            lines.append("- At least one mandatory record is not Verified.")
     return "\n".join(lines)
 
 
@@ -282,6 +719,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", type=Path, default=Path("IMPLEMENTATION_INVENTORY.md"))
     parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument("--machine-inventory", type=Path)
     parser.add_argument("--json", action="store_true", help="Print the machine-readable result.")
     parser.add_argument(
         "--informational",
@@ -289,11 +727,11 @@ def main() -> int:
         help="Always exit 0 after reporting; for non-gating readiness summaries only.",
     )
     args = parser.parse_args()
-    result = validate_inventory(args.inventory, args.root)
+    result = validate_inventory(args.inventory, args.root, args.machine_inventory)
     print(render_report(result))
     if args.json:
         print(json.dumps(result, sort_keys=True))
-    return 0 if result["all_verified"] or args.informational else 1
+    return 0 if result["passed"] or args.informational else 1
 
 
 if __name__ == "__main__":

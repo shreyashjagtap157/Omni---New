@@ -7,9 +7,10 @@ Classification: Informative
 | Item | Reconciled value |
 |---|---|
 | Canonical repository | `https://github.com/shreyashjagtap157/Omni---New` |
-| Branch | `main` only |
-| Live HEAD inspected | `8f4878e3f90cae7adda9ec95e4778aad2703e056` |
-| Recursive tree | 618 entries; not truncated |
+| Canonical integration branch | `main`; bounded branches/worktrees are authorized by owner overrides O1/O5 and ADR-0004 |
+| Live canonical `main` inspected | `24b906b6ff9dfd05aa0b83213aaadef124d2f681` |
+| H0 record-correction baseline | `e18df27822c4b1ccad403244ee6e382dfef1c118` on `h0/records-truth` |
+| Recursive tree | Re-measure with `git ls-tree -r --name-only <commit> | wc -l`; prior 618-entry counts were historical |
 | Production compiler strategy | Rust-first (Approach C) |
 | Experimental self-hosting | Parallel, isolated and non-authoritative until independently qualified |
 | Normative source | Hash-bound Edition 1 specification under `spec/` |
@@ -51,7 +52,7 @@ The older `Omni` repository is historical and is not the canonical implementatio
 - Four-component `X.Y.Z.W` project release identity, distinct from editions, specification candidates, engineering gates, crate versions, ABIs, runtimes and artifact versions.
 - The 20-Nov mandate spells the product format as `major.minor.patch.revision`; the master charter also records `X.Y.Z.W` and leaves its relationship to the older `R.M.m.P` milestone scheme for a dedicated versioning ADR. Preserve historical `OMNI-IMP-0.0.0.13` engineering references until that governance decision; do not confuse technical gate passage with owner sign-off or a published product release.
 - Immutable releases, compatibility/migration discipline, provenance and complete product-release gates.
-- Omni uses canonical `main` only; no feature branches; no destructive Git operations or history rewriting.
+- Omni integrates through canonical `main`. Bounded branches and worktrees are authorized by owner overrides O1/O5 and ADR-0004; no destructive Git operations or history rewriting.
 - Durable handoffs, autonomous dependency-ready execution, clear specialist ownership and independent verification.
 
 ## 5. Candidate syntax and memory-model boundaries
@@ -66,14 +67,15 @@ The master charter refers to an original language-design interview containing mo
 
 ## 7. Live verification snapshot
 
-Observed public `main` HEAD: `badf9c2` (current).
+Observed public `main` HEAD: `24b906b6ff9dfd05aa0b83213aaadef124d2f681`. The H0 record-correction branch is based on `e18df27822c4b1ccad403244ee6e382dfef1c118`.
 
-- All local qualification checks pass: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked -- --test-threads=1` (all suites green).
-- `cargo run -p omni-conform`, `cargo run -p omni-audit`, `cargo run -p omni-topology` all pass.
-- The 26-item mandatory inventory is **24 Verified / 0 Partial / 1 Accepted / 1 Blocked**. COMP-019 (package/build tools) is Verified with substantive omni-pkg/omni-build entry points. COMP-020 (Linux/macOS compatibility) requires current-commit hosted-runner CI evidence; historical run `44746310922` on an older commit is not sufficient. ADR-0002 is Accepted but the formal owner-attested qualification record remains pending. INST-002 remains Blocked pending genuine production-trusted signing identity.
-- Separate strict Clippy, security audit and CodeQL checks pass locally.
+- Hosted Omni CI run `48831787329` at main commit `24b906b` failed overall because macOS failed; its Windows and Linux jobs passed. The full pipeline is not green.
+- Rust run `49494706383` at `b19cb5d` passed its build and test job. PR run `49494706378` passed Linux and macOS validation at `b19cb5d` but was later cancelled after the newer `e18df27` push superseded it. A newer PR run was in progress at the snapshot and is not completed evidence.
+- The 26-item mandatory inventory is **14 Verified / 10 Partial / 1 Accepted / 1 Blocked**. `ci/inventory.json` is the authority, and the generated Markdown is checked by `ci/validate-inventory-strict.py`. Each Verified row is bound to source, named test, exact command, observed result, real commit, and real hosted run.
+- COMP-015’s former “links and runs” statement is removed: `--run` selects reference-machine execution, `--native` emits an object file, and the modes are mutually exclusive.
+- ADR-0002 is Accepted, but the formal owner-attested qualification record remains pending. INST-002 remains Blocked pending an owner-provisioned production-trusted signing identity or approved signing service.
 
-No language grammar, normative registry, Edition 1 manifest, product version or compiler implementation was changed by this requirements-documentation work beyond the operator conformance tests added at `badf9c2`.
+The H0 record correction changes status records and validation tooling only. It does not change language grammar, normative registry state, the Edition 1 manifest, product version, or compiler implementation.
 
 ## 8. Maintenance
 
