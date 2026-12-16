@@ -34,6 +34,8 @@ linked native conformance executable must run: Os { code: 26, kind: ExecutableFi
 
 **VERIFIED:** This cited Linux `ETXTBSY` defect surfaced only under the Rust workflow's default parallel configuration. At the same head `2de259403b7428d43abb97864600c290d74069b6`, [Omni CI Pipeline run 49723821761](https://github.com/shreyashjagtap157/Omni---New/actions/runs/49723821761) completed successfully, including its single-threaded Linux, macOS, and Windows workspace-test steps.
 
+**VERIFIED:** The upstream remediation is tracked by open [PR #61](https://github.com/shreyashjagtap157/Omni---New/pull/61), "fix(driver): make native launch reliable on Linux under parallel execution." At its head `350218b7277fee1440397981f8c5cd8dc30d0bcc`, [Rust run 49743978561](https://github.com/shreyashjagtap157/Omni---New/actions/runs/49743978561) completed successfully, including the default-parallel Linux build and test steps. This is evidence for the proposed upstream fix, but the defect is not claimed as fixed until PR #61 merges.
+
 ## Required complementary coverage
 
 **PROPOSED:** Both configurations are required. The single-threaded pipeline configuration provides deterministic execution of the workspace suite, while the Rust workflow's default parallel configuration exercises concurrency that the pipeline intentionally does not reproduce. Removing either path would leave one of these execution modes untested.
