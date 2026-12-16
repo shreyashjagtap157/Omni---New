@@ -28,13 +28,13 @@ Root master-goal and mandate files are retained at their existing paths for link
 
 ## Live repository evidence snapshot
 
-Observed public `main` HEAD: `24b906b6ff9dfd05aa0b83213aaadef124d2f681` (current).
+Observed public `main` HEAD: `24b906b6ff9dfd05aa0b83213aaadef124d2f681`. The H0 record-correction branch `h0/records-truth` is based on `e18df27822c4b1ccad403244ee6e382dfef1c118`.
 
-- All local qualification checks pass on this Windows host: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (all suites green).
-- `cargo run -p omni-conform`, `cargo run -p omni-audit`, `cargo run -p omni-topology` all pass.
-- The 26-item mandatory inventory is **22 Verified / 2 Partial / 1 Accepted / 1 Blocked**. COMP-019 (package/build tools) is Verified. COMP-020 (Linux/macOS compatibility) is Partial pending current-commit macOS hosted-runner CI evidence — PR #49 (branch `fix/macho-hidden-data-linkage`) addresses the macOS PIC data-symbol GOT binding but macOS Validate is still failing; no Apple silicon is available to this host to reproduce locally. COMP-021 (release-candidate stabilization) is Partial: `rc-stabilize.ps1` exists but no RC cycle has been executed (no tags/releases/artifacts/report).
-- Separate strict Clippy, security audit and CodeQL checks pass locally.
-- First-stage readiness is informational and does not grant qualification.
-- ADR-0002 Alternative C accepted; formal owner-attested qualification record pending. INST-002 Blocked pending production-trusted Authenticode identity.
+- Hosted Omni CI run `48831787329` at main commit `24b906b` failed overall because macOS failed; its Windows and Linux jobs passed. Do not describe the full pipeline as green.
+- Rust run `49494706383` at `b19cb5d` passed its build and test job. PR run `49494706378` passed Linux and macOS validation at `b19cb5d` but was later cancelled after the newer `e18df27` push superseded it. A newer PR run was in progress at the snapshot and is not completed evidence.
+- The 26-item mandatory inventory is **14 Verified / 10 Partial / 1 Accepted / 1 Blocked**. The authority is `ci/inventory.json`; `IMPLEMENTATION_INVENTORY.md` is generated from it and checked by the strict validator.
+- Ten Partial records state exact missing evidence, including named audit/register/completion/document checks and a user-facing native link-and-run path for COMP-015.
+- COMP-020 remains Partial until an exact merged qualification commit completes a green hosted run. COMP-021 remains Partial because no RC cycle, artifacts, tags, releases, or stabilization report exist.
+- ADR-0002 is Accepted; formal owner attestation of a corrected qualification record remains pending. INST-002 remains Blocked on an owner-provisioned production-trusted Authenticode identity or approved signing service.
 
-Recheck Actions, inventory and source in every later session. This snapshot is not current test evidence after this commit.
+Recheck Actions, inventory, source, and exact commits in every later session. This snapshot is not current test evidence after the named commits.

@@ -1,0 +1,514 @@
+{
+  "schema_version": 1,
+  "verified_at_commit": "e18df27822c4b1ccad403244ee6e382dfef1c118",
+  "mandatory": [
+    {
+      "id": "COMP-001",
+      "status": "Partial",
+      "scope_class": "Required-for-architecture",
+      "summary": "A repository audit artifact is not retained in the repository, so there is no named audit check, exact command, observed result, and commit-bound evidence for the repository-audit requirement.",
+      "acceptance": "A commit-bound repository audit enumerates every mandatory requirement and reconciles each status to reproducible evidence.",
+      "evidence": {
+        "source": [],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-002",
+      "status": "Partial",
+      "scope_class": "Required-for-architecture",
+      "summary": "The pinned toolchain is recorded, but the repository has no named environment-audit script that reports the complete environment and binds an observed result to a commit.",
+      "acceptance": "An executable environment audit reports the required toolchain and host facts with an exact command, observed result, and commit identity.",
+      "evidence": {
+        "source": [
+          "rust-toolchain.toml"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-003",
+      "status": "Partial",
+      "scope_class": "Required-for-architecture",
+      "summary": "DISCREPANCY_REGISTER.md exists, but no executable test validates its required entries, cross-record consistency, or current commit snapshot.",
+      "acceptance": "The discrepancy register is checked by a named automated test that fails on missing or stale required records.",
+      "evidence": {
+        "source": [
+          "DISCREPANCY_REGISTER.md"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-004",
+      "status": "Partial",
+      "scope_class": "Required-for-architecture",
+      "summary": "The correction and validator are implemented in this branch, but this requirement cannot have a non-circular evidence commit because the binding lives in the inventory being corrected; closure requires a separately committed, named audit record that does not contain this binding.",
+      "acceptance": "Inventory overclaims are corrected and the mandatory totals are generated from machine-readable records at an exact committed revision.",
+      "evidence": {
+        "source": [
+          "IMPLEMENTATION_INVENTORY.md",
+          "ci/validate-inventory-strict.py"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-005",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The pinned Rust 1.95.0 toolchain declares the Windows target and required components, and the Windows assertion script passes in hosted CI.",
+      "acceptance": "The Windows target and required Rust 1.95.0 components are declared and checked by the fail-closed toolchain assertion script.",
+      "evidence": {
+        "source": [
+          "rust-toolchain.toml",
+          "ci/assert-toolchain.ps1",
+          ".github/workflows/ci.yml"
+        ],
+        "test": [
+          "Assert pinned toolchain"
+        ],
+        "command": "pwsh -File ci/assert-toolchain.ps1",
+        "result": "exit 0 in the Validate (Windows, Rust 1.95.0) job of hosted run 48831787329",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-006",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The Windows CI job passes pinned toolchain, workspace build, locked tests, metadata, specification gates, external C API, and installer qualification checks at main commit 24b906b.",
+      "acceptance": "The required Windows CI job executes the pinned toolchain and complete Windows validation on an exact commit without depending on a historical run.",
+      "evidence": {
+        "source": [
+          ".github/workflows/ci.yml"
+        ],
+        "test": [
+          "validate-windows"
+        ],
+        "command": "cargo test -j 1 --workspace --locked -- --test-threads=1",
+        "result": "exit 0 in the Validate (Windows, Rust 1.95.0) job of hosted run 48831787329; the hosted run itself failed only in the macOS job",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-007",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "omni-std exposes the runtime ABI constants and write-byte entry point covered by four package tests that pass in the hosted Windows workspace test job.",
+      "acceptance": "The standard-library runtime ABI and write-byte surface are implemented and covered by named passing package tests.",
+      "evidence": {
+        "source": [
+          "compiler/omni-std/src/lib.rs"
+        ],
+        "test": [
+          "std_lib_abi_version_is_explicit",
+          "runtime_abi_version_is_propagated",
+          "invalid_allocation_id_is_zero",
+          "write_byte_is_reachable"
+        ],
+        "command": "cargo test -j 1 --workspace --locked -- --test-threads=1",
+        "result": "exit 0 in the Validate (Windows, Rust 1.95.0) job of hosted run 48831787329",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-008",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "omni-fmt has 11 package tests at the bound commit: seven formatter-library tests and four binary argument-parsing tests.",
+      "acceptance": "The formatter implementation and binary option parsing are covered by the complete named omni-fmt package test set.",
+      "evidence": {
+        "source": [
+          "tools/omni-fmt/src/lib.rs",
+          "tools/omni-fmt/src/main.rs"
+        ],
+        "test": [
+          "formats_simple_function",
+          "parses_help_flag"
+        ],
+        "command": "cargo test -j 1 --workspace --locked -- --test-threads=1",
+        "result": "exit 0 in the Validate (Windows, Rust 1.95.0) job of hosted run 48831787329; all 11 omni-fmt package tests passed",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-009",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The effects subsystem has 21 named package tests covering effect rows, obligations, capabilities, handlers, and mutation bypass detection.",
+      "acceptance": "The effects and capability subsystem is covered by its named package test suite and passes in hosted CI.",
+      "evidence": {
+        "source": [
+          "compiler/omni-effects/src/lib.rs"
+        ],
+        "test": [
+          "test_effect_row_pure",
+          "test_check_effect_obligations_pass",
+          "test_capability_grant_and_revoke"
+        ],
+        "command": "cargo test -j 1 --workspace --locked -- --test-threads=1",
+        "result": "exit 0 in the Validate (Windows, Rust 1.95.0) job of hosted run 48831787329; all 21 omni-effects package tests passed",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-010",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The trait system has 10 named package tests covering recursive resolution, coherence, obligations, mutation detection, and conformance integration.",
+      "acceptance": "Trait resolution and coherence are covered by the complete named omni-traits package test suite and pass in hosted CI.",
+      "evidence": {
+        "source": [
+          "compiler/omni-traits/src/lib.rs"
+        ],
+        "test": [
+          "test_slg_recursive_resolution",
+          "test_coherence_orphan_rule",
+          "test_obligation_mutation_fails"
+        ],
+        "command": "cargo test -j 1 --workspace --locked -- --test-threads=1",
+        "result": "exit 0 in the Validate (Windows, Rust 1.95.0) job of hosted run 48831787329; all 10 omni-traits package tests passed",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-011",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The codegen package emits typed indirect calls through Cranelift and the named end-to-end test verifies, emits, links, and executes the function pointer path.",
+      "acceptance": "A typed function pointer can be verified, lowered to an indirect native call, linked, and executed with the expected result.",
+      "evidence": {
+        "source": [
+          "compiler/omni-codegen/src/lib.rs"
+        ],
+        "test": [
+          "test_indirect_function_pointer_call_verifies_emits_and_executes"
+        ],
+        "command": "cargo test --verbose",
+        "result": "exit 0 in hosted Rust run 49494706383 at commit b19cb5d",
+        "commit": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        "ci_run": "49494706383"
+      }
+    },
+    {
+      "id": "COMP-012",
+      "status": "Partial",
+      "scope_class": "Required-for-release",
+      "summary": "completion.ps1 has no named automated test and omits the current --source-bytes option, so option parity and completion behavior are not verified.",
+      "acceptance": "PowerShell completion exposes every current driver option and is covered by a named automated test at an exact commit.",
+      "evidence": {
+        "source": [
+          "tools/omni-driver/completion.ps1"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-013",
+      "status": "Partial",
+      "scope_class": "Required-for-release",
+      "summary": "completion.cmd has no named automated test, duplicates --native, omits --source-bytes, and falsely says --run implies --native although the driver modes are mutually exclusive.",
+      "acceptance": "CMD completion matches the current driver options and semantics and is covered by a named automated test at an exact commit.",
+      "evidence": {
+        "source": [
+          "tools/omni-driver/completion.cmd"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-014",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The bound commit has 38 Edition 1 conformance tests and 36 cli_smoke integration tests, all covered by the successful hosted Rust test run.",
+      "acceptance": "The Edition 1 conformance corpus and driver CLI integration suite are registered and pass together in hosted CI.",
+      "evidence": {
+        "source": [
+          "conformance/edition1_basic.rs",
+          "compiler/omni-driver/tests/cli_smoke.rs"
+        ],
+        "test": [
+          "test_basic_integer_arithmetic",
+          "test_driver_help_flag"
+        ],
+        "command": "cargo test --verbose",
+        "result": "exit 0 in hosted Rust run 49494706383 at commit b19cb5d; 38 conformance and 36 cli_smoke tests were present and passed",
+        "commit": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        "ci_run": "49494706383"
+      }
+    },
+    {
+      "id": "COMP-015",
+      "status": "Partial",
+      "scope_class": "Required-for-release",
+      "summary": "The driver's --run option executes on the reference machine and is mutually exclusive with --native object emission; there is no user-facing linked-native run path and no test proving one.",
+      "acceptance": "A tested user-facing driver path links and runs a native executable, or the requirement is explicitly narrowed by the owner to reference-machine execution.",
+      "evidence": {
+        "source": [
+          "compiler/omni-driver/src/main.rs",
+          "compiler/omni-driver/tests/cli_smoke.rs"
+        ],
+        "test": [
+          "test_driver_run_flag",
+          "run_and_native_modes_are_explicit_and_mutually_exclusive"
+        ],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-016",
+      "status": "Partial",
+      "scope_class": "Required-for-release",
+      "summary": "INSTALLER_QUALIFICATION.md exists, but the documentation-only requirement has no named executable validation and no observed result bound to a commit.",
+      "acceptance": "Installer qualification documentation is validated by a named executable check whose observed result is bound to an exact commit.",
+      "evidence": {
+        "source": [
+          "tools/omni-installer/INSTALLER_QUALIFICATION.md"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-019",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "omni-pkg has 15 tests and omni-build has 5 tests, including package run and native build execution coverage that passes in hosted CI.",
+      "acceptance": "Package manifest handling and build orchestration implement the declared local package scope and pass their named end-to-end tests.",
+      "evidence": {
+        "source": [
+          "compiler/omni-pkg/src/main.rs",
+          "compiler/omni-build/src/main.rs"
+        ],
+        "test": [
+          "run_package_builds_and_executes",
+          "build_arithmetic_end_to_end_runs_and_returns_result"
+        ],
+        "command": "cargo test --verbose",
+        "result": "exit 0 in hosted Rust run 49494706383 at commit b19cb5d; all 15 omni-pkg and 5 omni-build tests passed",
+        "commit": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        "ci_run": "49494706383"
+      }
+    },
+    {
+      "id": "COMP-020",
+      "status": "Partial",
+      "scope_class": "Required-for-release",
+      "summary": "Linux and macOS validation both passed at branch commit b19cb5d in run 49494706378, but that run was cancelled after a newer push and no exact merged qualification commit has a complete green run.",
+      "acceptance": "Linux and macOS validation both pass on the exact merged qualification commit in a completed hosted run.",
+      "evidence": {
+        "source": [
+          ".github/workflows/ci.yml"
+        ],
+        "test": [
+          "validate-linux",
+          "validate-macos"
+        ],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-021",
+      "status": "Partial",
+      "scope_class": "Required-for-release",
+      "summary": "rc-stabilize.ps1 exists, but no release-candidate cycle has produced retained artifacts, checksums, an SBOM, an installer report, a stabilization report, a tag, or a release.",
+      "acceptance": "A clean-tree RC stabilization cycle produces retained artifacts, checksums, SBOM, installer report, and stabilization report bound to an exact commit and toolchain.",
+      "evidence": {
+        "source": [
+          "tools/omni-installer/rc-stabilize.ps1"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "COMP-022",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The hosted Windows installer qualification passes install, repair, upgrade, uninstall, paths with spaces, payload binding, C API, and installed driver execution checks.",
+      "acceptance": "The Windows installer qualification script completes its lifecycle and installed-payload checks successfully in hosted Windows CI.",
+      "evidence": {
+        "source": [
+          "tools/omni-installer/installer-qualify.ps1",
+          "tools/omni-installer/omni-installer.ps1"
+        ],
+        "test": [
+          "CycloneDX SBOM binds installed payload hashes",
+          "Installed driver --run using installed spec"
+        ],
+        "command": "pwsh -File tools/omni-installer/installer-qualify.ps1 -Configuration Debug -SkipBuild",
+        "result": "exit 0 in the Qualify Windows installer payload step of hosted run 48831787329",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "COMP-023",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "Projected-place reference provenance is implemented and covered by ownership.rs, which has 47 tests at the bound commit and 77 tests across the omni-verify package.",
+      "acceptance": "Dereference through a projected place resolves the reference slot's provenance and the complete omni-verify package passes.",
+      "evidence": {
+        "source": [
+          "compiler/omni-verify/src/ownership.rs"
+        ],
+        "test": [
+          "dereference_through_projected_place_resolves_slot_provenance"
+        ],
+        "command": "cargo test --verbose",
+        "result": "exit 0 in hosted Rust run 49494706383 at commit b19cb5d; all 77 omni-verify package tests passed",
+        "commit": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        "ci_run": "49494706383"
+      }
+    },
+    {
+      "id": "COMP-024",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "Aggregate-contained reference provenance is implemented and covered by ownership.rs, which has 47 tests at the bound commit and 77 tests across the omni-verify package.",
+      "acceptance": "References moved into aggregate storage retain provenance and the complete omni-verify package passes.",
+      "evidence": {
+        "source": [
+          "compiler/omni-verify/src/ownership.rs"
+        ],
+        "test": [
+          "reference_move_into_projected_storage_tracks_provenance"
+        ],
+        "command": "cargo test --verbose",
+        "result": "exit 0 in hosted Rust run 49494706383 at commit b19cb5d; all 77 omni-verify package tests passed",
+        "commit": "b19cb5dbbf311ae1bf4d45759d84b3be4508277a",
+        "ci_run": "49494706383"
+      }
+    },
+    {
+      "id": "INST-002",
+      "status": "Blocked",
+      "scope_class": "Required-for-release",
+      "summary": "Production signing is blocked on an owner-provisioned production-trusted Authenticode identity or approved signing service; a self-signed test certificate cannot satisfy this requirement.",
+      "acceptance": "Release artifacts are signed with a production-trusted Authenticode identity and their publisher, chain, trust, and timestamp evidence are verified.",
+      "evidence": {
+        "source": [
+          "tools/omni-installer/omni-installer.ps1"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    },
+    {
+      "id": "INST-003",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The installer computes SHA-256 payload checksums and writes a CycloneDX SBOM; hosted Windows qualification validates that the SBOM binds the installed payload hashes.",
+      "acceptance": "Installer payload artifacts have SHA-256 checksums and a validated CycloneDX SBOM in hosted Windows qualification.",
+      "evidence": {
+        "source": [
+          "tools/omni-installer/omni-installer.ps1",
+          "tools/omni-installer/installer-qualify.ps1"
+        ],
+        "test": [
+          "CycloneDX SBOM binds installed payload hashes"
+        ],
+        "command": "pwsh -File tools/omni-installer/installer-qualify.ps1 -Configuration Debug -SkipBuild",
+        "result": "exit 0 in the Qualify Windows installer payload step of hosted run 48831787329",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "PLAT-001",
+      "status": "Verified",
+      "scope_class": "Required-for-release",
+      "summary": "The runtime FFI exposes the version-1 C ABI and header, and hosted Windows CI compiles, links, and executes the c_api_basic and c_api_write C consumers.",
+      "acceptance": "External C consumers compile, link, and execute against the installed version-1 Omni C ABI and header in hosted Windows CI.",
+      "evidence": {
+        "source": [
+          "compiler/omni-runtime-ffi/src/lib.rs",
+          "compiler/omni-runtime/include/omni-rt.h",
+          "ci/test-c-api.ps1"
+        ],
+        "test": [
+          "c_api_basic",
+          "c_api_write"
+        ],
+        "command": "pwsh -File ci/test-c-api.ps1",
+        "result": "exit 0 in the Test external C API consumers step of hosted run 48831787329",
+        "commit": "24b906b6ff9dfd05aa0b83213aaadef124d2f681",
+        "ci_run": "48831787329"
+      }
+    },
+    {
+      "id": "ADR-0002",
+      "status": "Accepted",
+      "scope_class": "Required-for-architecture",
+      "summary": "ADR-0002 is Accepted and separates technical gate outcomes from formal qualification; formal owner attestation of a corrected, commit-bound qualification record remains pending.",
+      "acceptance": "The accepted ADR defines the technical-versus-formal qualification boundary and formal owner attestation remains a separate pending act.",
+      "evidence": {
+        "source": [
+          "docs/adr/0002-foundation-gate-qualification-evidence.md",
+          "spec/release/qualification-record.schema.json"
+        ],
+        "test": [],
+        "command": "",
+        "result": "",
+        "commit": "",
+        "ci_run": null
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "id": "COMP-017",
+      "reason": "duplicate of COMP-011"
+    },
+    {
+      "id": "COMP-018",
+      "reason": "no such requirement is registered"
+    }
+  ]
+}

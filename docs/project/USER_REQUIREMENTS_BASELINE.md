@@ -3,7 +3,7 @@
 Classification: Informative
 
 **Canonical implementation repository:** `https://github.com/shreyashjagtap157/Omni---New`  
-**Canonical branch:** `main` only  
+**Canonical integration branch:** `main`; bounded branches/worktrees are authorized by owner overrides O1/O5 and ADR-0004
 **Primary production compiler implementation:** Rust  
 **Long-term product:** Omni language, compiler, runtime, standard library, package/build platform, developer toolchain and independently qualified self-hosted compiler  
 **Requirements source:** prior project discussions, the current owner master charter, the 20 November engineering mandate, the 21 November local continuation mandate, repository rules/specification, and the October conversation-integrated compendium.
@@ -383,17 +383,17 @@ Do not declare a requirement verified because code compiles or a test exists. Do
 
 ## 15. Repository, branch and agent workflow
 
-### OMNI-UR-GIT — Preserve the canonical main-only workflow
+### OMNI-UR-GIT — Preserve the canonical integration workflow
 
 - Canonical implementation repository is `shreyashjagtap157/Omni---New`; do not confuse it with the historical `Omni` repository.
-- Work on `main` only. Do not create feature branches.
+- Integrate through `main`. Bounded branches and worktrees are authorized for work units by owner overrides O1/O5 and ADR-0004.
 - Sync/inspect the actual remote baseline and local workspace before editing.
 - Preserve all staged, unstaged, untracked, ignored and local-only user work; do not hard-reset, clean, overwrite, silently stash or replace a workspace.
 - Never force-push or rewrite existing Git history.
 - Integrate through ordinary commits and fast-forward updates. Check expected branch HEAD before publishing; reconcile a concurrent change rather than overriding it.
 - Keep Cargo.lock deliberate and use locked verification. Do not mutate lockfiles implicitly.
 - Keep implementation changes, spec changes and release records reviewable and commit-scoped.
-- The user explicitly authorized pushing this documentation-reconciliation change to the canonical remote; that authorization does not extend to unrelated release publication, tags, signing or destructive operations.
+- Repository-operation authorization is task-specific; do not infer permission to publish from a documentation or record-correction work unit. Release publication, tags, signing, and destructive operations require separate authorization.
 
 ### OMNI-UR-AGENTS — Parallel engineering with one integration authority
 

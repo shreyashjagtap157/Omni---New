@@ -7,7 +7,7 @@ This document records the owner's durable expectations for how engineering work 
 ## 1. Preferred working style
 
 - **Inspect the real repository first.** Refresh the remote, inspect current `main`, commit history, complete relevant file contents, workspace metadata, all local changes and current CI before relying on a prior handoff or remembered state.
-- **Work on canonical `main` only.** Do not create feature branches for Omni. Preserve existing history and integrate only through ordinary, non-rewriting commits.
+- **Integrate through canonical `main`.** Bounded branches and worktrees are authorized by owner overrides O1/O5 and ADR-0004 for work units. Preserve existing history and integrate only through ordinary, non-rewriting commits.
 - **Preserve work absolutely.** Never force-push, rewrite history, hard-reset, clean, overwrite, silently stash or discard user files, even if they appear generated or untracked. Inspect provenance first.
 - **Implement, do not stop at planning.** When authorized, perform research, design, code changes, integration, testing, debugging, documentation and qualification. An audit or roadmap is an input to execution, not a completion point.
 - **Continue autonomously through dependency-ready tasks.** Do not repeatedly ask the owner to say “continue”. Escalate only a real owner-only decision, an actual ambiguity in normative semantics, production signing identity, external purchase/resource, destructive action or authorization boundary.
@@ -51,4 +51,4 @@ All capabilities must trace from owner intent through approved specification and
 
 This file and the [requirements baseline](USER_REQUIREMENTS_BASELINE.md) express project intent. The active hash-bound Edition 1 specification and accepted governance decisions control language semantics. Historical prompts, generated compendia, experiments and the independent `Omni-Research` workspace cannot override that authority.
 
-Do not push tags/releases, sign production artifacts, disclose secrets, or perform destructive host operations without the required separate authorization. In the current task, the owner explicitly authorized the requirements/documentation changes and remote publication only.
+Do not push tags/releases, sign production artifacts, disclose secrets, or perform destructive host operations without the required separate authorization. Repository-operation authorization is task-specific; do not infer permission to publish from a documentation or record-correction work unit.
