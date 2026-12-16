@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import tomllib
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[2]
 QUALIFICATION_DOC = ROOT / "tools" / "omni-installer" / "INSTALLER_QUALIFICATION.md"
@@ -137,8 +137,11 @@ class InstallerQualificationDocumentTests(unittest.TestCase):
         if not documented:
             self.fail("Installer qualification documentation names no payload executable to validate.")
 
+        # The script names payload files with Windows separators such as
+        # "bin\omni-canon.exe". PureWindowsPath splits them on every platform,
+        # so this check yields the same result on Linux and on Windows.
         payload_executables = {
-            Path(name).stem for name in SCRIPT_PAYLOAD_EXECUTABLE_RE.findall(script)
+            PureWindowsPath(name).stem for name in SCRIPT_PAYLOAD_EXECUTABLE_RE.findall(script)
         }
         if not payload_executables:
             self.fail("Installer qualification script lists no payload executable to validate.")
