@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Helpers for producing native executables that are safe to execute.
 //!
 //! The linker writes its output image straight to the requested path, and
@@ -32,10 +30,13 @@ const QUIET_PERIOD: Duration = Duration::from_millis(50);
 /// How many consecutive observations of a changing image to accept.
 const MAX_STABILITY_ATTEMPTS: usize = 40;
 /// Maximum number of launch attempts after a Linux `ETXTBSY` failure.
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 const MAX_LAUNCH_ATTEMPTS: usize = 20;
 /// Initial delay between launch attempts after Linux `ETXTBSY` failure.
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 const LAUNCH_RETRY_DELAY: Duration = Duration::from_millis(10);
 /// Maximum delay between launch attempts after Linux `ETXTBSY` failure.
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 const MAX_LAUNCH_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 /// Links `object` with the system C compiler into `output` and returns the
@@ -68,17 +69,28 @@ pub fn link_executable(object: &Path, output: &Path) -> io::Result<PathBuf> {
 
 /// Runs a linked executable, retrying a Linux `ETXTBSY` launch failure.
 ///
-/// Linux denies `execve` while any process still has the executable open.
-/// The kernel can therefore reject a launch even after the file has been
-/// copied and the copying descriptor has been closed, if another process
-/// still holds a descriptor for the same inode. The retry is bounded and
-/// only applies to errno 26; all other launch failures are returned
-/// immediately.
+/// Linux denies `execve` while any process still has the executable open
+/// for writing. The kernel can therefore reject a launch even after the
+/// file has been copied and the copying descriptor has been closed, if
+/// another process still holds a write descriptor for the same inode. The
+/// retry is bounded and only applies to errno 26; all other launch failures
+/// are returned immediately.
+///
+/// The 20 attempts use delays of 10, 20, 40, 80, and 160 milliseconds,
+/// followed by 250 milliseconds for each remaining attempt. The maximum
+/// accumulated retry wait is therefore 3.81 seconds.
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 pub fn run_executable(executable: &Path) -> io::Result<Output> {
+    launch_executable(executable).map(|(output, _attempts)| output)
+}
+
+/// Runs a linked executable and returns the number of launch attempts used.
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
+fn launch_executable(executable: &Path) -> io::Result<(Output, usize)> {
     let mut delay = LAUNCH_RETRY_DELAY;
     for attempt in 1..=MAX_LAUNCH_ATTEMPTS {
         match Command::new(executable).output() {
-            Ok(output) => return Ok(output),
+            Ok(output) => return Ok((output, attempt)),
             Err(error) if is_text_file_busy(&error) && attempt < MAX_LAUNCH_ATTEMPTS => {
                 let holders = describe_open_descriptors(executable);
                 eprintln!(
@@ -98,6 +110,7 @@ pub fn run_executable(executable: &Path) -> io::Result<Output> {
 }
 
 /// Returns whether `error` is Linux's "text file busy" launch failure.
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 fn is_text_file_busy(error: &io::Error) -> bool {
     cfg!(target_os = "linux") && error.raw_os_error() == Some(26)
 }
@@ -107,6 +120,7 @@ fn is_text_file_busy(error: &io::Error) -> bool {
 /// This is diagnostic only. Linux restricts `/proc` inspection for other
 /// users, so an empty description does not prove that no descriptor exists.
 #[cfg(target_os = "linux")]
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 fn describe_open_descriptors(executable: &Path) -> String {
     let Ok(entries) = fs::read_dir("/proc") else {
         return "unavailable".to_owned();
@@ -136,6 +150,7 @@ fn describe_open_descriptors(executable: &Path) -> String {
 }
 
 #[cfg(not(target_os = "linux"))]
+#[allow(dead_code)] // Used by integration-test targets that include this module by path.
 fn describe_open_descriptors(_executable: &Path) -> String {
     "not applicable".to_owned()
 }
@@ -262,13 +277,18 @@ mod tests {
             .expect("compile retry fixture");
         assert!(status.success(), "compile retry fixture");
 
-        let held = fs::File::open(&executable).expect("hold executable open");
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .open(&executable)
+            .expect("hold executable open for writing");
         let release = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
             drop(held);
         });
-        let output = run_executable(&executable).expect("launch after descriptor release");
+        let (output, attempts) =
+            launch_executable(&executable).expect("launch after descriptor release");
         release.join().expect("join descriptor release thread");
+        assert!(attempts > 1, "launch must retry while the write descriptor is held");
         assert!(output.status.success(), "retried executable must succeed");
         let _ = std::fs::remove_dir_all(&dir);
     }
