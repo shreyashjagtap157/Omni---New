@@ -12,10 +12,15 @@ Register-ArgumentCompleter -CommandName omni-driver -ScriptBlock {
 
     $completions = @()
 
-    # Main subcommands and options
+    # Main subcommands and options.
+    # This list must match the options the driver actually accepts. The
+    # `completion_parity` integration test in compiler/omni-driver derives this
+    # list from the driver's own --help output and fails if the two disagree,
+    # so a new driver option cannot be added without updating this file.
     $mainOptions = @(
         "--help", "-h",
-        "--native", "-o", "--output", "-O", "--opt-level", "--run"
+        "--run", "--native", "--source-bytes",
+        "-o", "--output", "-O", "--opt-level"
     )
 
     # If no word yet or starting with -, show main options
