@@ -131,8 +131,7 @@ fn run_native(source: &str) -> i64 {
     let executable_path = native_exec::link_executable(&object_path, &executable_path)
         .unwrap_or_else(|error| panic!("native conformance link failed: {error}"));
 
-    let run = Command::new(&executable_path)
-        .output()
+    let run = native_exec::run_executable(&executable_path)
         .expect("linked native conformance executable must run");
     // Native binaries return their `main` result as the process exit code.
     // Windows preserves the full 32 bits, but Unix truncates the status to the
