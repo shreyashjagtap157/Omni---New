@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 //! Helpers for producing native executables that are safe to execute.
 //!
 //! The linker writes its output image straight to the requested path, and
@@ -22,13 +24,19 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::Duration;
 
 /// How long to wait between observations of the linked image.
 const QUIET_PERIOD: Duration = Duration::from_millis(50);
 /// How many consecutive observations of a changing image to accept.
 const MAX_STABILITY_ATTEMPTS: usize = 40;
+/// Maximum number of launch attempts after a Linux `ETXTBSY` failure.
+const MAX_LAUNCH_ATTEMPTS: usize = 20;
+/// Initial delay between launch attempts after Linux `ETXTBSY` failure.
+const LAUNCH_RETRY_DELAY: Duration = Duration::from_millis(10);
+/// Maximum delay between launch attempts after Linux `ETXTBSY` failure.
+const MAX_LAUNCH_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 /// Links `object` with the system C compiler into `output` and returns the
 /// path of a committed copy of the linked image.
@@ -56,6 +64,80 @@ pub fn link_executable(object: &Path, output: &Path) -> io::Result<PathBuf> {
     fs::write(&committed, &image)?;
     copy_permissions(&produced, &committed)?;
     Ok(committed)
+}
+
+/// Runs a linked executable, retrying a Linux `ETXTBSY` launch failure.
+///
+/// Linux denies `execve` while any process still has the executable open.
+/// The kernel can therefore reject a launch even after the file has been
+/// copied and the copying descriptor has been closed, if another process
+/// still holds a descriptor for the same inode. The retry is bounded and
+/// only applies to errno 26; all other launch failures are returned
+/// immediately.
+pub fn run_executable(executable: &Path) -> io::Result<Output> {
+    let mut delay = LAUNCH_RETRY_DELAY;
+    for attempt in 1..=MAX_LAUNCH_ATTEMPTS {
+        match Command::new(executable).output() {
+            Ok(output) => return Ok(output),
+            Err(error) if is_text_file_busy(&error) && attempt < MAX_LAUNCH_ATTEMPTS => {
+                let holders = describe_open_descriptors(executable);
+                eprintln!(
+                    "native launch of {} hit ETXTBSY on attempt {attempt}/{MAX_LAUNCH_ATTEMPTS}; \
+                     open descriptors: {}; retrying in {} ms",
+                    executable.display(),
+                    if holders.is_empty() { "none visible" } else { &holders },
+                    delay.as_millis()
+                );
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(MAX_LAUNCH_RETRY_DELAY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("the final launch attempt always returns")
+}
+
+/// Returns whether `error` is Linux's "text file busy" launch failure.
+fn is_text_file_busy(error: &io::Error) -> bool {
+    cfg!(target_os = "linux") && error.raw_os_error() == Some(26)
+}
+
+/// Describes processes with an open descriptor for `executable`.
+///
+/// This is diagnostic only. Linux restricts `/proc` inspection for other
+/// users, so an empty description does not prove that no descriptor exists.
+#[cfg(target_os = "linux")]
+fn describe_open_descriptors(executable: &Path) -> String {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return "unavailable".to_owned();
+    };
+    let mut holders = Vec::new();
+    for entry in entries.flatten() {
+        let process_id = entry.file_name();
+        let fd_dir = entry.path().join("fd");
+        let Ok(fds) = fs::read_dir(fd_dir) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            let Ok(target) = fs::read_link(fd.path()) else {
+                continue;
+            };
+            if target == executable {
+                holders.push(format!(
+                    "{}:{}",
+                    process_id.to_string_lossy(),
+                    fd.file_name().to_string_lossy()
+                ));
+            }
+        }
+    }
+    holders.sort();
+    holders.join(", ")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn describe_open_descriptors(_executable: &Path) -> String {
+    "not applicable".to_owned()
 }
 
 /// Returns the file the linker actually produced for `output`.
@@ -161,6 +243,34 @@ mod tests {
         } else {
             assert_eq!(committed, PathBuf::from("dir/case.committed"));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn run_executable_retries_after_an_open_descriptor_is_released() {
+        let dir =
+            std::env::temp_dir().join(format!("omni-native-exec-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let source = dir.join("main.c");
+        std::fs::write(&source, b"int main(void) { return 0; }\n").expect("write C source");
+        let executable = dir.join("retry-case");
+        let status = Command::new("cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .expect("compile retry fixture");
+        assert!(status.success(), "compile retry fixture");
+
+        let held = fs::File::open(&executable).expect("hold executable open");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let output = run_executable(&executable).expect("launch after descriptor release");
+        release.join().expect("join descriptor release thread");
+        assert!(output.status.success(), "retried executable must succeed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
