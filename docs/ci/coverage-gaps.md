@@ -5,7 +5,7 @@
 This document records differences in test execution between the Omni CI Pipeline and the Rust workflow. It does not change either workflow.
 
 - **VERIFIED** means the statement was read directly from a repository file or GitHub Actions run log.
-- **PROPOSED** means a coverage-policy statement or a deferred decision rather than an execution result.
+- **PROPOSED** means a coverage-policy statement rather than an execution result.
 
 ## Test execution configurations
 
@@ -34,13 +34,15 @@ linked native conformance executable must run: Os { code: 26, kind: ExecutableFi
 
 **VERIFIED:** This cited Linux `ETXTBSY` defect surfaced only under the Rust workflow's default parallel configuration. At the same head `2de259403b7428d43abb97864600c290d74069b6`, [Omni CI Pipeline run 49723821761](https://github.com/shreyashjagtap157/Omni---New/actions/runs/49723821761) completed successfully, including its single-threaded Linux, macOS, and Windows workspace-test steps.
 
-**VERIFIED:** The upstream remediation is tracked by open [PR #61](https://github.com/shreyashjagtap157/Omni---New/pull/61), "fix(driver): make native launch reliable on Linux under parallel execution." At its head `350218b7277fee1440397981f8c5cd8dc30d0bcc`, [Rust run 49743978561](https://github.com/shreyashjagtap157/Omni---New/actions/runs/49743978561) completed successfully, including the default-parallel Linux build and test steps. This is evidence for the proposed upstream fix, but the defect is not claimed as fixed until PR #61 merges.
+**VERIFIED:** The upstream remediation, [PR #61](https://github.com/shreyashjagtap157/Omni---New/pull/61) ("fix(driver): make native launch reliable on Linux under parallel execution"), merged into `main` as `ef4aa889036283d6d7fb2d259242530a0d99951c` at `2026-12-16T08:59:12Z`. At its head `350218b7277fee1440397981f8c5cd8dc30d0bcc`, [Rust run 49743978561](https://github.com/shreyashjagtap157/Omni---New/actions/runs/49743978561) completed successfully, including the default-parallel Linux build and test steps, and [Omni CI run 49743978597](https://github.com/shreyashjagtap157/Omni---New/actions/runs/49743978597) completed successfully on Linux, macOS, and Windows. Those exact runs are the evidence that the Linux `ETXTBSY` defect described above is resolved.
+
+**VERIFIED:** That resolution is limited to the Linux `ETXTBSY` symptom. The separate Windows `read_file_len` native wrong-exit-code symptom in D-007 remains open: it reproduces on base `8758437` without PR #61 changes, so it is pre-existing and not a regression from PR #61.
 
 ## Required complementary coverage
 
 **PROPOSED:** Both configurations are required. The single-threaded pipeline configuration provides deterministic execution of the workspace suite, while the Rust workflow's default parallel configuration exercises concurrency that the pipeline intentionally does not reproduce. Removing either path would leave one of these execution modes untested.
 
-**PROPOSED:** Changing the pipeline's test threading is deliberately deferred to the Linux-toolchain investigation tracked under `TASK-8`. This change does not modify `ci/pipeline.sh` or `ci/pipeline.ps1`.
+**VERIFIED:** The pipeline's single-threaded test threading was deliberately not changed. The merged remediation is a bounded Linux launch retry in `compiler/omni-driver/src/native_exec.rs`, not a change to `ci/pipeline.sh` or `ci/pipeline.ps1`. The pipeline remains single-threaded, and the Rust workflow remains in the default-parallel configuration.
 
 ## Other workflow scope differences
 
@@ -54,4 +56,4 @@ linked native conformance executable must run: Os { code: 26, kind: ExecutableFi
 
 ## Non-claims
 
-This document does **not** claim that the Linux `ETXTBSY` defect is fixed. It does **not** claim that the Rust workflow, the Omni CI Pipeline, the repository, any release, or any platform is qualified. It does not quantify coverage, grant a release gate, or change the pipeline's test threading.
+The Linux defect-resolution statement above is bounded to PR #61's merge commit and the two cited successful runs. This document does **not** claim that the Rust workflow, the Omni CI Pipeline, the repository, any release, or any platform is qualified. It does not quantify coverage, grant a release gate, or change the pipeline's test threading.
