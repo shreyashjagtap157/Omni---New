@@ -21,15 +21,20 @@ $RC_VERSION = "0.2.7-rc.1"
 $RC_DIR = Join-Path $env:TEMP "omni-rc-$RC_VERSION-$([guid]::NewGuid().ToString('N'))"
 $PASS_COUNT = 0
 $FAIL_COUNT = 0
+$osDescription = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
+$osArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$platform = "$($osDescription.Trim()) ($osArchitecture)"
 
 function Write-RCStatus {
     param([string] $Step, [string] $Status, [string] $Details = "")
     if ($Status -eq "PASS") {
         Write-Host "[PASS] $Step" -ForegroundColor Green
+    } elseif ($Status -eq "WARN") {
+        Write-Host "[WARN] $Step" -ForegroundColor Yellow
     } else {
         Write-Host "[FAIL] $Step" -ForegroundColor Red
-        if ($Details) { Write-Host "      $Details" -ForegroundColor Gray }
     }
+    if ($Details) { Write-Host "      $Details" -ForegroundColor Gray }
 }
 
 function Write-RCHeader {
@@ -46,24 +51,33 @@ function Write-RCHeader {
 Write-RCHeader "Step 1: Verify Git Status and Source Revision"
 
 $gitStatus = & git status --short 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "Git status" "FAIL" "Cannot read git status"
+$gitStatusExitCode = $LASTEXITCODE
+if ($gitStatusExitCode -ne 0) {
+    Write-RCStatus "Git status" "FAIL" "Cannot read git status (exit $gitStatusExitCode)"
     exit 1
 }
+$workingTreeState = if ($gitStatus) { "not clean" } else { "clean" }
 if ($gitStatus) {
-    Write-RCStatus "Working tree clean" "WARN" "Working tree has uncommitted changes (internal RC):"
+    Write-RCStatus "Working tree" "WARN" "Working tree has uncommitted changes (internal RC):"
     $gitStatus | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
+} else {
+    Write-RCStatus "Working tree" "PASS" "clean"
 }
-Write-RCStatus "Working tree" "PASS"
 
 $commit = & git rev-parse HEAD 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "Commit SHA" "FAIL" "Cannot get commit SHA"
+$commitExitCode = $LASTEXITCODE
+if ($commitExitCode -ne 0) {
+    Write-RCStatus "Commit SHA" "FAIL" "Cannot get commit SHA (exit $commitExitCode)"
     exit 1
 }
 Write-RCStatus "Commit SHA" "PASS" "$commit"
 
 $commitDate = & git log -1 --format=%ci 2>&1
+$commitDateExitCode = $LASTEXITCODE
+if ($commitDateExitCode -ne 0) {
+    Write-RCStatus "Commit date" "FAIL" "Cannot get commit date (exit $commitDateExitCode)"
+    exit 1
+}
 Write-RCStatus "Commit date" "PASS" "$commitDate"
 
 #-------------------------------------------------------------------------------
@@ -72,12 +86,13 @@ Write-RCStatus "Commit date" "PASS" "$commitDate"
 Write-RCHeader "Step 2: Build Release Candidate"
 
 $buildResult = & cargo build --workspace --locked --release 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "Release build" "FAIL" "cargo build --release failed"
+$buildExitCode = $LASTEXITCODE
+if ($buildExitCode -ne 0) {
+    Write-RCStatus "Release build" "FAIL" "cargo build --workspace --locked --release failed (exit $buildExitCode)"
     $buildResult | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
     exit 1
 }
-Write-RCStatus "Release build" "PASS"
+Write-RCStatus "Release build" "PASS" "exit $buildExitCode"
 
 # Verify executables exist
 $buildDir = Join-Path (Resolve-Path "target/release") ""
@@ -110,30 +125,33 @@ Write-RCHeader "Step 3: Full Verification Matrix"
 
 # cargo fmt
 $fmtResult = & cargo fmt --all -- --check 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "cargo fmt" "FAIL" "Formatting check failed"
+$fmtExitCode = $LASTEXITCODE
+if ($fmtExitCode -ne 0) {
+    Write-RCStatus "cargo fmt" "FAIL" "Formatting check failed (exit $fmtExitCode)"
     $fmtResult | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
     exit 1
 }
-Write-RCStatus "cargo fmt" "PASS"
+Write-RCStatus "cargo fmt" "PASS" "exit $fmtExitCode"
 
 # cargo clippy
 $clippyResult = & cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "cargo clippy" "FAIL" "Clippy check failed"
+$clippyExitCode = $LASTEXITCODE
+if ($clippyExitCode -ne 0) {
+    Write-RCStatus "cargo clippy" "FAIL" "Clippy check failed (exit $clippyExitCode)"
     $clippyResult | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
     exit 1
 }
-Write-RCStatus "cargo clippy" "PASS"
+Write-RCStatus "cargo clippy" "PASS" "exit $clippyExitCode"
 
 # cargo test
 $testResult = & cargo test --workspace --locked 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "cargo test" "FAIL" "Test suite failed"
+$testExitCode = $LASTEXITCODE
+if ($testExitCode -ne 0) {
+    Write-RCStatus "cargo test" "FAIL" "Workspace test suite failed (exit $testExitCode)"
     $testResult | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
     exit 1
 }
-Write-RCStatus "cargo test" "PASS"
+Write-RCStatus "cargo test" "PASS" "exit $testExitCode"
 
 #-------------------------------------------------------------------------------
 # Step 4: Generate checksums and SBOM
@@ -155,11 +173,12 @@ foreach ($exePath in $rcFiles) {
     Write-Host "  SHA256 $($hash.Hash)  $exePath" -ForegroundColor Gray
 }
 
+$buildDate = (Get-Date).ToString("o")
 $sbom = @{
     version       = $RC_VERSION
     commit        = $commit.Trim()
     commitDate    = $commitDate.Trim()
-    builtOn       = (Get-Date).ToString("o")
+    builtOn       = $buildDate
     scope         = "PerUser"
     files         = @()
     checksums     = @{}
@@ -205,13 +224,16 @@ Write-RCStatus "SBOM" "PASS" "SBOM written to $sbomPath"
 #-------------------------------------------------------------------------------
 Write-RCHeader "Step 5: Windows Installer Qualification"
 
-$qualResult = & pwsh -NoProfile -File "$PSScriptRoot/installer-qualify.ps1" 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-RCStatus "Installer qualification" "FAIL" "Installer qualification failed"
+$installerQualifyPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "installer-qualify.ps1")).Path
+$installerQualifyCommand = "pwsh -NoProfile -File `"$installerQualifyPath`""
+$qualResult = & pwsh -NoProfile -File $installerQualifyPath 2>&1
+$installerQualifyExitCode = $LASTEXITCODE
+if ($installerQualifyExitCode -ne 0) {
+    Write-RCStatus "Installer qualification" "FAIL" "Installer scenario script failed (exit $installerQualifyExitCode)"
     $qualResult | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
     exit 1
 }
-Write-RCStatus "Installer qualification" "PASS"
+Write-RCStatus "Installer qualification" "PASS" "exit $installerQualifyExitCode"
 
 #-------------------------------------------------------------------------------
 # Step 6: Generate stabilization report
@@ -219,59 +241,73 @@ Write-RCStatus "Installer qualification" "PASS"
 Write-RCHeader "Step 6: Stabilization Report"
 
 $reportPath = Join-Path $RC_DIR "stabilization-report.md"
+$newline = [Environment]::NewLine
 $report = @"
 # Omni Release-Candidate Stabilization Report
 
 **RC Version:** $RC_VERSION
 **Commit:** $commit
 **Commit Date:** $commitDate
-**Build Date:** $(Get-Date).ToString("o")
-**Toolchain:** Rust 1.95.0
-**Platform:** Windows (x86_64-pc-windows-msvc)
+**Build Date:** $buildDate
+**Platform:** $platform
+**Working Tree at start:** $workingTreeState
 
 ## Verification Results
 
-| Check | Status |
-|-------|--------|
-| Repository audit | PASS |
-| Build (release) | PASS |
-| Conformance test suite | PASS |
-| Codegen tests | PASS |
-| Effects system tests | PASS |
-| Trait system tests | PASS |
-| Package/build tools | PASS |
-| Language server | PASS |
-| Shell completions | PASS |
-| Installer qualification | PASS |
-| Checksums/SBOM | PASS |
+Each row records one external command executed by this script. The exit status is the value observed immediately after that command.
 
-## Artifacts
+| Check | Exact command | Exit status | Observed result |
+|---|---|---:|---|
+| Working-tree status observation | ``git status --short`` | $gitStatusExitCode | Command succeeded; working tree $workingTreeState at start |
+| Commit identity | ``git rev-parse HEAD`` | $commitExitCode | Commit SHA: $commit |
+| Commit timestamp | ``git log -1 --format=%ci`` | $commitDateExitCode | $commitDate |
+| Release workspace build | ``cargo build --workspace --locked --release`` | $buildExitCode | PASS |
+| Workspace formatting check | ``cargo fmt --all -- --check`` | $fmtExitCode | PASS |
+| Workspace Clippy check | ``cargo clippy --workspace --all-targets --locked -- -D warnings`` | $clippyExitCode | PASS |
+| Workspace test suite | ``cargo test --workspace --locked`` | $testExitCode | PASS |
+| Windows installer scenario script | ``$installerQualifyCommand`` | $installerQualifyExitCode | PASS |
 
-| File | SHA256 |
-|------|--------|"@
+## Scope Boundary
+
+The workspace test row is the result of the single ``cargo test --workspace --locked`` command shown above. This script does not invoke distinct repository-audit, conformance-suite, codegen-suite, effects-suite, trait-suite, package/build-tool, language-server, or shell-completion checks, so no separate pass rows are asserted for them. No C API compatibility claim is made by this report.
+
+## Generated Artifacts
+
+The release executables were copied to ``$RC_DIR``. SHA-256 values were produced with PowerShell ``Get-FileHash -Algorithm SHA256``. The checksum file and SBOM were written in that same temporary directory. These are generated outputs, not additional verification checks.
+
+"@
 
 foreach ($exePath in $rcFiles) {
     $fileName = Split-Path $exePath -Leaf
     $hash = $checksums[$exePath]
-    $report += "`n| $fileName | $hash |"
+    $report += "- ``$fileName``: ``$hash``$newline"
 }
 
 $report += @"
 
-## Known Issues
+- ``checksums.sha256``
+- ``sbom.json``
 
-- INST-002: Installer code signing - test certificates used for verification; production certificates required
-- COMP-020: Linux/macOS support - CI jobs added; native platform testing pending
-- PLAT-001: C API compatibility - verified on Windows; Linux/macOS testing pending
-- ADR-0002: Foundation gate sign-off - Alternative C approved; formal approval pending
+## Open Release Items
+
+- INST-002: Production-trusted Authenticode signing remains blocked. This run did not supply a production signing identity.
+- COMP-020: Linux/macOS verification was not run by this Windows-only script.
+- ADR-0002: The formal owner-attested foundation-gate record remains pending. This report does not attest to it.
 
 ## Conclusion
 
-The release candidate has passed all verification checks on Windows. 
-The installer qualification passed including install, upgrade, repair, uninstall,
-and reinstall scenarios. The C API has been verified with actual C programs.
+On $platform, this run observed commit $commit. The external commands run and their observed exit statuses were:
 
-**RC Status: READY FOR DISTRIBUTION (pending code signing and foundation gate sign-off)**
+- ``git status --short`` (exit $gitStatusExitCode)
+- ``git rev-parse HEAD`` (exit $commitExitCode)
+- ``git log -1 --format=%ci`` (exit $commitDateExitCode)
+- ``cargo build --workspace --locked --release`` (exit $buildExitCode)
+- ``cargo fmt --all -- --check`` (exit $fmtExitCode)
+- ``cargo clippy --workspace --all-targets --locked -- -D warnings`` (exit $clippyExitCode)
+- ``cargo test --workspace --locked`` (exit $testExitCode)
+- ``$installerQualifyCommand`` (exit $installerQualifyExitCode)
+
+All listed commands exited 0. The working-tree state above is part of the evidence; if it is not clean, the artifacts are not established to reproduce the observed commit. The open release items above remain unresolved. This report records only the checks shown above; it does not establish release eligibility, authorize distribution, or attest to any open item.
 
 "@
 
@@ -288,13 +324,13 @@ Write-Host "RC Version: $RC_VERSION" -ForegroundColor Cyan
 Write-Host "Commit: $commit" -ForegroundColor Cyan
 Write-Host "RC Directory: $RC_DIR" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "All stabilization checks passed." -ForegroundColor Green
-Write-Host "RC artifacts are ready for distribution." -ForegroundColor Green
+Write-Host "All recorded external commands exited successfully." -ForegroundColor Green
+Write-Host "RC artifacts were written to the temporary directory." -ForegroundColor Cyan
 Write-Host ""
-Write-Host "Next steps:"
-Write-Host "  1. Obtain code signing certificates for INST-002"
-Write-Host "  2. Obtain foundation gate sign-off (ADR-0002)"
-Write-Host "  3. Test on Linux/macOS platforms (COMP-020)"
+Write-Host "Open items that require separate action:"
+Write-Host "  1. Obtain production signing credentials for INST-002"
+Write-Host "  2. Complete the formal foundation-gate record (ADR-0002)"
+Write-Host "  3. Run Linux/macOS verification for COMP-020"
 Write-Host ""
 
 exit 0
